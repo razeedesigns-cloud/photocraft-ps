@@ -1,0 +1,89 @@
+diff --git a/crates/ui-egui/src/panels/properties/adjustments.rs b/crates/ui-egui/src/panels/properties/adjustments.rs
+index c7d24ba..c932967 100644
+--- a/crates/ui-egui/src/panels/properties/adjustments.rs
++++ b/crates/ui-egui/src/panels/properties/adjustments.rs
+@@ -1,14 +1,59 @@
+ //! The Adjustments panel: a grid of one-click adjustment layers.
+ 
+-use craft::imaging::ui::adjust::AdjustmentsPanel;
++use craft::imaging::ui::adjust::{AdjustWords, AdjustmentKind};
++use craft::ui::buttons::IconButton;
++use craft::ui::contract::{Props as _, Show as _};
++use craft::ui::display::Text;
++use craft::ui::runtime::env::Env;
++use craft::ui::style::GlyphRole;
+ use serde_json::json;
+ 
+ use crate::PhotocraftApp;
+ 
+-/// The Adjustments panel body: every adjustment kind, in the framework's order. A pick adds that
+-/// adjustment layer; the command brings Properties forward to edit it. The pick is the pass's own
+-/// click, so a rerun pass of the frame adds no second layer.
++/// The rows of the grid, top to bottom: five, six and five kinds, the short rows centred on the long one.
++const ROWS: [&[AdjustmentKind]; 3] = [
++    &[AdjustmentKind::BrightnessContrast, AdjustmentKind::Levels, AdjustmentKind::Curves, AdjustmentKind::Exposure, AdjustmentKind::Vibrance],
++    &[
++        AdjustmentKind::HueSaturation,
++        AdjustmentKind::ColorBalance,
++        AdjustmentKind::BlackWhite,
++        AdjustmentKind::PhotoFilter,
++        AdjustmentKind::ChannelMixer,
++        AdjustmentKind::ColorLookup,
++    ],
++    &[AdjustmentKind::Invert, AdjustmentKind::Posterize, AdjustmentKind::Threshold, AdjustmentKind::SelectiveColor, AdjustmentKind::GradientMap],
++];
++
++/// The Adjustments panel body: a caption over every adjustment kind in three centred rows, with the icons at the tool
++/// size. A pick adds that adjustment layer; the command brings Properties forward to edit it. The pick is the pass's
++/// own click, so a rerun pass of the frame adds no second layer.
+ pub(crate) fn panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+-    let Some(kind) = AdjustmentsPanel::new(tl!("Adjustments")).show(ui).picked else { return };
++    let env = Env::of(ui);
++    let words = env.words::<AdjustWords>();
++    let (side, gap) = {
++        let tokens = env.tokens.tokens();
++        (tokens.size.control.md, tokens.space.gap.tight)
++    };
++    let longest = ROWS.iter().map(|row| row.len()).max().unwrap_or(0);
++    let mut picked = None;
++    Text::new(tl!("Add an adjustment").to_string()).show(ui);
++    for row in ROWS {
++        ui.horizontal(|ui| {
++            ui.spacing_mut().item_spacing.x = gap;
++            // Half a cell for each button the row is short of the longest.
++            let inset = (longest - row.len()) as f32 * (side + gap) / 2.0;
++            if inset > 0.0 {
++                ui.add_space(inset);
++            }
++            for &kind in row {
++                let name = kind.label(&words);
++                let button = IconButton::new(kind.icon()).id_salt(kind.key()).label(name.clone()).tooltip(name).glyphs(GlyphRole::Tool).show(ui);
++                if button.clicked() {
++                    picked = Some(kind);
++                }
++            }
++        });
++    }
++    let Some(kind) = picked else { return };
+     let _ = app.run(&format!("layer.newAdjustmentLayer.{}", kind.key()), json!({}));
+ }
+diff --git a/crates/ui-egui/src/panels/title_bar.rs b/crates/ui-egui/src/panels/title_bar.rs
+index e72d0cb..2f7786e 100644
+--- a/crates/ui-egui/src/panels/title_bar.rs
++++ b/crates/ui-egui/src/panels/title_bar.rs
+@@ -1,5 +1,6 @@
+ use craft::ui::contract::Show as _;
+ use craft::ui::shell::{Title, TitleBar};
++use craft::ui::style::SurfaceKind;
+ 
+ use super::{PhotocraftApp, brand};
+ 
+@@ -12,7 +13,7 @@ use super::{PhotocraftApp, brand};
+ /// window's title bar and the caption buttons take its ends; with the system's frame it shows the content and no title.
+ pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+     let title = title_text(app);
+-    let out = TitleBar::new().show_titled(
++    let out = TitleBar::new().surface(SurfaceKind::Background).show_titled(
+         ui,
+         Title::new(title),
+         |ui, _| {

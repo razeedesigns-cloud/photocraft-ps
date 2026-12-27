@@ -1,0 +1,47 @@
+name: PhotoCraft PS
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    env:
+      CARGO_TARGET_DIR: D:\t
+      CARGO_INCREMENTAL: "0"
+      PHOTOCRAFT_BUILD_CHANNEL: stable
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: mod }
+      - name: Codigo de PhotoCraft 0.24.6
+        shell: bash
+        run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+          git clone --depth 1 --branch v0.24.6 https://github.com/storytold/photocraft src
+          cd src
+          test "$(git rev-parse HEAD)" = 3d66f4ef4448acd3ff969884df052d4b8cacf2f7
+          git apply --verbose ../mod/interfaz-ps.patch
+          git clone https://github.com/storytold/craft-i18n ../i18n
+          git -C ../i18n checkout "$(cat craft-i18n.rev)"
+      - name: Verificar
+        shell: bash
+        working-directory: src
+        run: |
+          export CRAFT_I18N_DIR="$(cygpath -w "$PWD/../i18n")"
+          rustup target add x86_64-pc-windows-msvc
+          cargo check --release --locked -p photocraft-ui-egui --target x86_64-pc-windows-msvc
+      - name: Compilar
+        shell: bash
+        working-directory: src
+        run: |
+          export CRAFT_I18N_DIR="$(cygpath -w "$PWD/../i18n")"
+          cargo build --release --locked -p photocraft --features heif --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photocraft-ps
+          path: D:\t\x86_64-pc-windows-msvc\release\photocraft.exe
+          if-no-files-found: error
