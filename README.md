@@ -9,3 +9,5 @@ Modificación personal, no oficial, de PhotoCraft 0.24.6 (https://github.com/sto
 - Barra de menús en gris, separada de la barra de opciones.
 
 GitHub Actions compila `photocraft.exe` y lo deja como artefacto de cada ejecución.
+
+El flujo "Instalador" arma `Instalador-PhotoCraft-PS.exe`: el programa, el tema y la configuración de la interfaz en un solo archivo.

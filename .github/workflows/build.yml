@@ -1,6 +1,7 @@
 name: PhotoCraft PS
 on:
   push:
+    paths-ignore: ['instalador/**', '.github/workflows/instalador.yml', 'README.md']
   workflow_dispatch:
 permissions:
   contents: read

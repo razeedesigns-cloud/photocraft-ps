@@ -1,0 +1,73 @@
+name: Instalador
+on:
+  workflow_run:
+    workflows: ["PhotoCraft PS"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      compilacion:
+        description: Numero de la ejecucion que compilo photocraft.exe
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  instalador:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: photocraft-ps
+          path: instalador/programa
+          run-id: ${{ github.event.inputs.compilacion || github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Licencias
+        shell: bash
+        run: |
+          git clone -q --depth 1 --branch v0.24.6 https://github.com/storytold/photocraft "$RUNNER_TEMP/src"
+          mkdir -p instalador/legal
+          cp "$RUNNER_TEMP"/src/{LICENSE-MIT,LICENSE-APACHE,NOTICE,ATTRIBUTION.md} instalador/legal/
+          cp -r "$RUNNER_TEMP/src/licenses" instalador/legal/
+      - name: Armar
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
+          & $iscc instalador\instalador.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Probar
+        shell: pwsh
+        run: |
+          $exe = "instalador\salida\Instalador-PhotoCraft-PS.exe"
+          $args1 = '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=instalacion.log'
+          foreach ($vez in 1,2) {
+            $p = Start-Process $exe -ArgumentList $args1 -Wait -PassThru
+            if ($p.ExitCode) { Get-Content instalacion.log -Tail 40; exit 1 }
+          }
+          $pares = @{
+            "$env:APPDATA\Photocraft\config.toml" = 'instalador\interfaz\config.toml'
+            "$env:LOCALAPPDATA\ArtCraft\themes\selection.json" = 'instalador\interfaz\selection.json'
+            "$env:LOCALAPPDATA\ArtCraft\themes\library\user.ps-oscuro.json" = 'instalador\interfaz\user.ps-oscuro.json'
+            "$env:LOCALAPPDATA\Programs\PhotoCraft PS\photocraft.exe" = 'instalador\programa\photocraft.exe'
+          }
+          foreach ($d in $pares.Keys) { if ((Get-FileHash $d).Hash -ne (Get-FileHash $pares[$d]).Hash) { Write-Error "distinto: $d"; exit 1 }; "ok $d" }
+          if (-not (Get-ChildItem "$env:APPDATA\Photocraft\respaldo\*config.toml")) { Write-Error 'sin respaldo'; exit 1 }
+      - name: Abrir una vez
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\PhotoCraft PS\photocraft.exe" -PassThru
+          Start-Sleep 40
+          "sigue abierto: $(-not $p.HasExited)"
+          Stop-Process -Name photocraft -Force -ErrorAction SilentlyContinue
+          Get-Content "$env:APPDATA\Photocraft\logs\photocraft.log" -Tail 40
+          Select-String -Path "$env:APPDATA\Photocraft\config.toml" -Pattern '^(uiScale|density|darkTheme|columns|mode) '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Instalador-PhotoCraft-PS
+          path: instalador/salida/Instalador-PhotoCraft-PS.exe
+          if-no-files-found: error
+          compression-level: 0

@@ -1,0 +1,249 @@
+schema_version = 2
+artboardNamesHidden = false
+shortcutSet = ""
+useLegacyChannelShortcuts = false
+useLegacyUndoShortcuts = false
+groupTools = ["Move", "CloneStamp", "Type", "PolygonLasso", "MagicWand", "DirectSelection", "RotateView"]
+selectedTool = "Move"
+
+[alternateShortcuts]
+"edit.fill" = []
+"file.close" = []
+
+[colorSettings]
+askOnMismatch = true
+askOnMissing = false
+askOnPaste = true
+blendTextGamma = 1.4500000476837158
+blendTextGammaOn = true
+bpc = true
+dither = true
+intent = "relative"
+monitorProfile = "auto"
+policyCmyk = "preserve"
+policyGray = "preserve"
+policyRgb = "preserve"
+preset = "Custom"
+spotDotGain = 20.0
+workingCmyk = "coated-cmyk"
+workingGray = "dot-gain-20-compat"
+workingRgb = "srgb"
+
+[cursors]
+brushLeashColor = "#ff4aff"
+brushPreviewColor = "#ff0000"
+brushTipOutline = "bold"
+noCursorWhilePainting = false
+other = "standard"
+painting = "normalTip"
+showBrushLeashWhileSmoothing = false
+showCrosshairInBrushTip = false
+showOnlyCrosshairWhilePainting = false
+
+[enhancedControls]
+rotateViewWithTrackpad = false
+scrubbySliderAcceleration = true
+touchGestures = true
+zoomWithTrackpadPinch = true
+
+[general]
+alwaysCreateSmartObjectsWhenPlacing = true
+animatedZoom = true
+autoShowHomeScreen = true
+automaticallyCheckUpdates = true
+beepWhenDone = false
+colorPicker = "adobe"
+exportClipboard = true
+imageInterpolation = "bicubicAutomatic"
+resizeImageDuringPlace = true
+skipTransformWhenPlacing = false
+useLegacyFreeTransform = false
+zoomResizesWindows = false
+zoomWithScrollWheel = false
+
+[guidesGridAndSlices]
+artboardGuideColor = "#4a84ff"
+artboardGuideStyle = "lines"
+gridColor = "#8c8c8c"
+gridStyle = "lines"
+gridUnit = "inches"
+gridlineEvery = 1.0
+guideColor = "#4affff"
+guideStyle = "lines"
+inactiveArtboardGuideColor = "#4a84ff"
+inactiveArtboardGuideStyle = "dashedLines"
+showInactiveArtboardGuides = false
+showSliceNumbers = true
+sliceColor = "#38b5ff"
+smartGuideColor = "#ff00ff"
+subdivisions = 4
+
+[historyOptions]
+allowNonLinearHistory = false
+automaticallyCreateFirstSnapshot = true
+automaticallyCreateNewSnapshotWhenSaving = false
+makeLayerVisibilityChangesUndoable = true
+showNewSnapshotDialogByDefault = false
+
+[interface]
+appearanceMode = "dark"
+canvasBorder = "none"
+canvasColor = "default"
+canvasCustomColor = "#141414"
+clipThumbnailsToLayerBounds = false
+darkTheme = "user.ps-oscuro"
+density = "compact"
+dynamicColorSliders = true
+favoriteThemes = []
+language = "en"
+lightTheme = "craft.pro"
+notificationAutoHide = true
+notificationDurationSeconds = 6
+showBoundingBoxWhenDraggingLayer = false
+showCanvasDots = false
+showChannelsInColor = false
+showFileNameInTitle = true
+showHomeRecentFiles = true
+showMenuColors = true
+showTooltips = true
+systemTitleBar = false
+uiFontSize = "tiny"
+uiScale = "100"
+
+[menus]
+hidden = []
+
+[menus.colors]
+
+[shortcutSets]
+
+[shortcuts]
+"filter.vanishingPoint" = ""
+"layer.layerStyle.pasteLayerStyle" = "Cmd+Alt+V"
+"layer.smartObjects.convertToSmartObject" = "Cmd+Shift+P"
+
+[toolbar]
+toolbar = [["Move", "Artboard"], ["RectMarquee", "EllipseMarquee", "SingleRowMarquee", "SingleColumnMarquee"], ["Lasso", "PolygonLasso", "MagneticLasso", "SelectionBrush"], ["ObjectSelection", "QuickSelection", "MagicWand"], ["Crop", "PerspectiveCrop", "Slice", "SliceSelect"], ["Frame"], ["Eyedropper", "ColorSampler", "Ruler", "Note", "Count"], ["SpotHealing", "Remove", "Healing", "Patch", "ContentAwareMove", "RedEye"], ["Brush", "Pencil", "ColorReplacement", "MixerBrush"], ["CloneStamp", "PatternStamp"], ["HistoryBrush", "ArtHistoryBrush"], ["Eraser", "BackgroundEraser", "MagicEraser"], ["Gradient", "PaintBucket"], ["Blur", "Sharpen", "Smudge"], ["Dodge", "Burn", "Sponge", "AdjustmentBrush"], ["Pen", "FreeformPen", "CurvaturePen", "AddAnchorPoint", "DeleteAnchorPoint", "ConvertPoint"], ["Type", "VerticalType", "VerticalTypeMask", "HorizontalTypeMask"], ["PathSelection", "DirectSelection"], ["Rectangle", "EllipseShape", "Triangle", "Polygon", "Star", "Line", "CustomShape"], ["Hand", "RotateView"], ["Zoom"]]
+hidden = []
+showColors = true
+showMore = true
+showQuickMask = true
+showScreenMode = true
+
+[tools]
+bundleNudges = true
+disableBrushOpacityOnHud = false
+doubleClickLayerMaskLaunchesSelectAndMask = true
+enableFlickPanning = true
+eraseWithBrushTipOnStylusEraser = false
+nudgeBundlePauseMs = 5000
+overscroll = true
+pressureCurve = [[0.0, 0.0], [1.0, 1.0]]
+rightClickWithPaintingTools = "brushPicker"
+showHighlightOnRollover = true
+showReferencePoint = false
+showTooltips = true
+showTransformationValues = true
+snapVectorToolsAndTransformsToPixelGrid = true
+tabletInput = "windowsInk"
+useShiftKeyForToolSwitch = true
+useTabletPressure = true
+varyRoundBrushHardnessOnHud = true
+zoomClickedPointToCenter = false
+
+[transparencyAndGamut]
+customDark = "#333333"
+customLight = "#666666"
+gamutWarningColor = "#808080"
+gamutWarningOpacity = 100
+gridColors = "custom"
+gridSize = "medium"
+
+[type]
+favoriteFonts = []
+fillNewTypeLayersWithPlaceholder = true
+fontPreview = "medium"
+missingGlyphProtection = true
+recentFonts = 10
+showFontNamesInEnglish = true
+smartQuotes = true
+textEngine = "worldReady"
+useEscToCommit = true
+
+[unitsAndRulers]
+columnWidth = 180.0
+gutter = 12.0
+pointSize = "postScript"
+printResolution = 300.0
+rulers = "pixels"
+screenResolution = 72.0
+showRulers = false
+typeUnits = "points"
+
+[workspace]
+autoCollapseIconPanels = false
+autoShowHiddenPanels = true
+enableFloatingDocumentWindowDocking = true
+enableNarrowOptionsBar = false
+largeTabs = false
+openDocumentsAsTabs = true
+rememberWorkspaceChanges = true
+
+[panelLayout]
+
+[panelLayout.docking]
+hidden = [["character", { anchor = "paragraph", closed_with = ["character", "paragraph"], group = { column = { iconic = false, side = "End" }, minimized = false }, placement = { Tab = { before = "paragraph" } }, sibling = [] }], ["paragraph", { anchor = "properties", closed_with = ["character", "paragraph"], group = { column = { iconic = false, side = "End" }, minimized = false }, placement = { Group = { below = false } }, sibling = [] }], ["brushSettings", { anchor = "brushes", group = { column = { iconic = true, side = "End" }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["styles", { floating = [400.0, 140.0, 300.0, 420.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["shapes", { floating = [400.0, 140.0, 300.0, 420.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["toolPresets", { floating = [400.0, 140.0, 208.0, 380.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["cloneSource", { floating = [400.0, 140.0, 300.0, 360.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["characterStyles", { floating = [400.0, 140.0, 280.0, 360.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["paragraphStyles", { floating = [400.0, 140.0, 280.0, 360.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["glyphs", { floating = [400.0, 140.0, 360.0, 320.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["timeline", { anchor = "canvas", placement = { Split = "Bottom" }, sibling = ["canvas"], size = { FixedSecond = 220.0 } }], ["modifierKeys", { floating = [400.0, 140.0, 240.0, 140.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["gradientEditor", { floating = [400.0, 140.0, 520.0, 440.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["measurementLog", { floating = [520.0, 470.0, 620.0, 320.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["notes", { floating = [1140.0, 300.0, 260.0, 300.0], group = { column = { iconic = false }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["navigator", { anchor = "histogram", group = { column = { iconic = true, iconic_width = 121.0, side = "End" }, minimized = false }, placement = { Tab = { before = "histogram" } }, sibling = [] }], ["histogram", { anchor = "info", group = { column = { iconic = true, iconic_width = 121.0, side = "End" }, minimized = false }, placement = { Tab = { before = "info" } }, sibling = [] }], ["info", { anchor = "history", group = { column = { iconic = true, iconic_width = 121.0, side = "End" }, minimized = false }, placement = { Group = { below = false } }, sibling = [] }], ["history", { anchor = "actions", group = { column = { iconic = true, iconic_width = 121.0, side = "End" }, minimized = false }, placement = { Tab = { before = "actions" } }, sibling = [] }], ["actions", { anchor = "layerComps", group = { column = { iconic = true, iconic_width = 121.0, side = "End" }, minimized = false }, placement = { Tab = { before = "layerComps" } }, sibling = [] }], ["layerComps", { anchor = "brushes", group = { column = { iconic = true, iconic_width = 121.0, side = "End" }, minimized = false }, placement = { Group = { below = false } }, sibling = [] }], ["brushes", { anchor = "color", group = { column = { iconic = true, iconic_width = 121.0, side = "End" }, minimized = false }, placement = { Column = { after = true } }, sibling = [] }], ["patterns", { anchor = "color", group = { column = { iconic = false, side = "End", width = 391.0 }, height = 360.0, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["channels", { anchor = "layers", group = { column = { iconic = false, side = "Start", width = 398.0 }, minimized = false }, placement = { Tab = {} }, sibling = [] }], ["paths", { anchor = "layers", group = { column = { iconic = false, side = "Start", width = 398.0 }, minimized = false }, placement = { Tab = {} }, sibling = [] }]]
+version = 4
+
+[panelLayout.docking.layout]
+floating = []
+
+[panelLayout.docking.layout.root]
+
+[panelLayout.docking.layout.root.Split]
+axis = "X"
+
+[panelLayout.docking.layout.root.Split.first]
+
+[panelLayout.docking.layout.root.Split.first.Dock]
+columns = [{ groups = [{ active = 0, minimized = false, panels = ["toolbar"] }], iconic = false, steps = 1 }, { groups = [{ active = 0, minimized = false, panels = ["layers"] }], iconic = false, width = 398.0 }]
+side = "Start"
+
+[panelLayout.docking.layout.root.Split.second]
+
+[panelLayout.docking.layout.root.Split.second.Split]
+axis = "X"
+
+[panelLayout.docking.layout.root.Split.second.Split.first]
+
+[panelLayout.docking.layout.root.Split.second.Split.first.Tabs]
+active = 0
+panels = ["canvas"]
+
+[panelLayout.docking.layout.root.Split.second.Split.second]
+
+[panelLayout.docking.layout.root.Split.second.Split.second.Dock]
+columns = [{ groups = [{ active = 0, height = 636.0, minimized = false, panels = ["color", "swatches", "gradients"] }, { active = 0, height = 411.0, minimized = false, panels = ["properties"] }, { active = 0, height = 229.0, minimized = false, panels = ["adjustments"] }], iconic = false, width = 392.0 }]
+side = "End"
+
+[panelLayout.docking.layout.root.Split.second.Split.size]
+Ratio = 0.800000011920929
+
+[panelLayout.docking.layout.root.Split.size]
+FixedFirst = 438.0
+
+[panelLayout.panels]
+context_task_bar = true
+menu_bar = true
+options_bar = true
+status_bar = true
+
+[panelLayout.panels.task_bar]
+pinned = false
+
+[dialogs."ui.layersPanelOptions"]
+thumbnailSize = "large"
+
+[colorPanel]
+mode = "colorWheel"
+

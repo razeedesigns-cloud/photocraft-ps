@@ -1,0 +1,15 @@
+{
+  "library_revision": 4,
+  "revision": 10,
+  "schema_version": 2,
+  "shown": [
+    "user.ps-oscuro"
+  ],
+  "suite": {
+    "size": "compact",
+    "theme": {
+      "dark": "user.ps-oscuro"
+    }
+  },
+  "written_by": "photocraft 0.24.6"
+}

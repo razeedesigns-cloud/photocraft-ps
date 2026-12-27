@@ -1,0 +1,65 @@
+{
+  "schema": "craft-design-theme",
+  "schema_version": 1,
+  "id": "user.ps-oscuro",
+  "name": "PS Oscuro",
+  "version": 1,
+  "description": "Colores medidos sobre la captura de la interfaz de Photoshop 2023 del usuario.",
+  "variants": "dark",
+  "contrast_intent": "standard",
+  "seeds": {
+    "neutral": "#262626",
+    "accent": "#c1c1c1",
+    "status": {
+      "good": "#4e9a2e",
+      "warn": "#e8b046",
+      "bad": "#ec5b62",
+      "info": "#1473e6"
+    }
+  },
+  "shape": {
+    "radius": {
+      "control": 2,
+      "surface": 2,
+      "window": 4,
+      "panel": 0,
+      "button": 2,
+      "pill": 2
+    },
+    "edge": "flat",
+    "knob": "round",
+    "wells": "square"
+  },
+  "dark": {
+    "surface.chrome": "#070707",
+    "surface.background": "#262626",
+    "surface.panel": "#070707",
+    "surface.raised": "#1a1a1a",
+    "surface.sunken": "#0c0c0c",
+    "surface.canvas": "#040404",
+    "text.normal": "#e1e1e1",
+    "text.muted": "#adadad",
+    "text.faint": "#878787",
+    "text.on_selected": "#e1e1e1",
+    "line.border": "#212121",
+    "line.divider": "#262626",
+    "line.control_edge": "#474747",
+    "line.focus": "#1473e6",
+    "accent.border": "#3e3e3e",
+    "accent.soft": "#1c1c1c",
+    "accent.text": "#e1e1e1",
+    "state.hover": "#1f1f1f",
+    "state.pressed": "#2b2b2b",
+    "state.selected": "#4a4a4a",
+    "state.text_selection": "#1473e6",
+    "state.text_selection_ink": "#ffffff",
+    "overlay.line": "#3a8dff",
+    "overlay.guide": "#4affff",
+    "caption.close_hover": "#c42b1c",
+    "caption.close_text": "#ffffff",
+    "accent.solid": "#c1c1c1",
+    "text.on_accent": "#070707",
+    "accent.strong": "#1473e6",
+    "text.on_strong": "#ffffff"
+  }
+}
