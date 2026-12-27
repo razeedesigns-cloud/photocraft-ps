@@ -59,6 +59,25 @@ jobs:
           }
           foreach ($d in $pares.Keys) { if ((Get-FileHash $d).Hash -ne (Get-FileHash $pares[$d]).Hash) { Write-Error "distinto: $d"; exit 1 }; "ok $d" }
           if (-not (Get-ChildItem "$env:APPDATA\Photocraft\respaldo\*config.toml")) { Write-Error 'sin respaldo'; exit 1 }
+      - name: Iconos
+        shell: python
+        run: |
+          import os, struct, subprocess, sys
+          exe = open(os.path.expandvars(r'%LOCALAPPDATA%\Programs\PhotoCraft PS\photocraft.exe'), 'rb').read()
+          ico = open(r'iconos\exe.ico', 'rb').read()
+          n = struct.unpack('<H', ico[4:6])[0]
+          ok = True
+          for k in range(n):
+              e = ico[6 + 16 * k:22 + 16 * k]
+              tam, pos = struct.unpack('<II', e[8:16])
+              esta = ico[pos:pos + tam] in exe
+              print('icono en photocraft.exe', e[0] or 256, esta)
+              ok &= esta
+          ps = "$s=New-Object -ComObject WScript.Shell; foreach($d in 'Desktop','Programs'){ $l=$s.CreateShortcut((Join-Path ([Environment]::GetFolderPath($d)) 'PhotoCraft PS.lnk')); \"$d $($l.IconLocation) $(Test-Path ($l.IconLocation -replace ',\\d+$',''))\" }"
+          out = subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True, text=True).stdout
+          print(out)
+          ok &= 'color.ico' in out and 'barra.ico' in out and 'False' not in out
+          sys.exit(0 if ok else 1)
       - name: Abrir una vez
         continue-on-error: true
         shell: pwsh

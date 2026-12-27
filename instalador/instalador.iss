@@ -17,6 +17,7 @@ OutputBaseFilename=Instalador-PhotoCraft-PS
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+ChangesAssociations=yes
 SetupIconFile=..\iconos\exe.ico
 UninstallDisplayIcon={app}\photocraft.exe
 
@@ -30,6 +31,7 @@ Name: "escritorio"; Description: "Crear un acceso directo en el escritorio"
 [Files]
 Source: "programa\photocraft.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\iconos\barra.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\iconos\exe.ico"; DestDir: "{app}"; DestName: "color.ico"; Flags: ignoreversion
 Source: "legal\*"; DestDir: "{app}\legal"; Flags: ignoreversion recursesubdirs
 Source: "interfaz\config.toml"; DestDir: "{userappdata}\Photocraft"; Tasks: interfaz; Flags: ignoreversion uninsneveruninstall; BeforeInstall: Respaldar
 Source: "interfaz\selection.json"; DestDir: "{localappdata}\ArtCraft\themes"; Tasks: interfaz; Flags: ignoreversion uninsneveruninstall; BeforeInstall: Respaldar
@@ -38,9 +40,10 @@ Source: "interfaz\user.ps-oscuro.json"; DestDir: "{localappdata}\ArtCraft\themes
 [Icons]
 ; Windows muestra en la barra de tareas el icono del acceso del menu Inicio.
 Name: "{userprograms}\{#Nombre}"; Filename: "{app}\photocraft.exe"; IconFilename: "{app}\barra.ico"
-Name: "{userdesktop}\{#Nombre}"; Filename: "{app}\photocraft.exe"; Tasks: escritorio
+Name: "{userdesktop}\{#Nombre}"; Filename: "{app}\photocraft.exe"; IconFilename: "{app}\color.ico"; Tasks: escritorio
 
 [Run]
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden skipifdoesntexist
 Filename: "{app}\photocraft.exe"; Description: "Abrir {#Nombre}"; Flags: nowait postinstall skipifsilent
 
 [Code]
