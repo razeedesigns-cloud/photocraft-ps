@@ -76,7 +76,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Publicar
-        if: inputs.publicar || github.event.workflow_run.id == 52153297495
+        if: inputs.publicar || github.event.workflow_run.id == 52153297495 || contains(github.event.workflow_run.head_commit.message, '[publicar]')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
