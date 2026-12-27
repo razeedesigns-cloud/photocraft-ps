@@ -1,3 +1,16 @@
+diff --git a/crates/ui-egui/src/panels/panel_docking.rs b/crates/ui-egui/src/panels/panel_docking.rs
+index dd0e14d..235d893 100644
+--- a/crates/ui-egui/src/panels/panel_docking.rs
++++ b/crates/ui-egui/src/panels/panel_docking.rs
+@@ -301,7 +301,7 @@ fn spec(specs: &DockSpecs, panel: &str) -> PanelSpec {
+     if panel == TOOLBAR {
+         // The toolbar floats in the main window, as production's: its tooltips and tool flyouts
+         // open beside the one-button-wide rail, which its own OS window would clip.
+-        spec = spec.grid(DockGrid::rail(specs.toolbar_cells)).allow_native(false).allow_float_resize(false);
++        spec = spec.grid(DockGrid::rail(specs.toolbar_cells).density(craft::ui::rails::RailDensity::Dense)).allow_native(false).allow_float_resize(false);
+     }
+     spec
+ }
 diff --git a/crates/ui-egui/src/panels/properties/adjustments.rs b/crates/ui-egui/src/panels/properties/adjustments.rs
 index c7d24ba..c932967 100644
 --- a/crates/ui-egui/src/panels/properties/adjustments.rs
@@ -87,3 +100,54 @@ index e72d0cb..2f7786e 100644
          ui,
          Title::new(title),
          |ui, _| {
+diff --git a/crates/ui-egui/src/panels/toolbar.rs b/crates/ui-egui/src/panels/toolbar.rs
+index d3d4fcb..003ccf1 100644
+--- a/crates/ui-egui/src/panels/toolbar.rs
++++ b/crates/ui-egui/src/panels/toolbar.rs
+@@ -10,7 +10,7 @@ use craft::ui::layout_components::{Row, Stack};
+ use craft::ui::menu::Menu;
+ use craft::ui::popover::Popover;
+ use craft::ui::primitives::IconSpec;
+-use craft::ui::rails::{FlyoutButton, LastUsed, RailFooter, RailTool, ToolRail, ToolSlot, visible_slots};
++use craft::ui::rails::{FlyoutButton, LastUsed, RailDensity, RailFooter, RailTool, ToolRail, ToolSlot, visible_slots};
+ use craft::ui::runtime::commands::{CommandRef, CommandState};
+ use craft::ui::runtime::env::Label;
+ use craft::ui::shell::ScreenModeButton;
+@@ -247,6 +247,9 @@ fn quick_mask_button(app: &PhotocraftApp, ui: &mut egui::Ui) {
+     let _ = FlyoutButton::new(&tools, &0).id_salt("quick-mask").selected(state != QuickMaskState::Off).show(ui);
+ }
+ 
++/// Whether the footer shows the Add or generate images button; File > Place Embedded... runs the same command.
++const SHOW_ADD_IMAGE: bool = false;
++
+ /// The footer's "Add or generate images" button (#16880): the picture-and-plus icon with the tool flyout's
+ /// corner mark and that tooltip. A left or a right click opens its flyout to the button's right, holding the
+ /// single current entry "Add from device", which runs [`PLACE_IMAGE`] exactly as File > Place Embedded... does;
+@@ -313,7 +316,7 @@ fn rail<'a>(
+     opens: Side,
+     show_more: bool,
+ ) -> ToolRail<'a, Tool> {
+-    let rail = ToolRail::new(Label::Empty, slots, current, remembered).extras(extras).opens(opens);
++    let rail = ToolRail::new(Label::Empty, slots, current, remembered).extras(extras).opens(opens).density(RailDensity::Dense);
+     // Without the "…" slot the rail lays out its tool slots alone (#14622), the Extra Tools with it.
+     let rail = if show_more { rail.edit_toolbar(tl!("Edit Toolbar…").to_string()) } else { rail };
+     // The "…" button is drawn selected while its pseudo-tool is current (#17833).
+@@ -368,12 +371,16 @@ fn footer_now(app: &mut PhotocraftApp, ui: &mut egui::Ui, columns: usize, measur
+         if show_quick_mask || show_screen_mode {
+             row().show(ui, |ui, _| modes(ui, app));
+         }
+-        row().show(ui, |ui, _| add_image_button(app, ui, measuring));
++        if SHOW_ADD_IMAGE {
++            row().show(ui, |ui, _| add_image_button(app, ui, measuring));
++        }
+     } else {
+         row().show(ui, |ui, _| {
+             Stack::new().gap(Gap::Tight).show(ui, |ui, _| {
+                 modes(ui, app);
+-                add_image_button(app, ui, measuring);
++                if SHOW_ADD_IMAGE {
++                    add_image_button(app, ui, measuring);
++                }
+             });
+         });
+     }

@@ -1,0 +1,31 @@
+diff --git a/crates/color-ui/src/ui/wheel.rs b/crates/color-ui/src/ui/wheel.rs
+index db5f1c8ee3..0e24416e12 100644
+--- a/crates/color-ui/src/ui/wheel.rs
++++ b/crates/color-ui/src/ui/wheel.rs
+@@ -401,7 +401,7 @@ impl Component for ColorWheel<'_> {
+         ColorWheelStyle {
+             metrics: Metrics::new(),
+             least: tokens.size.plot.height,
+-            most: tokens.size.plot.width,
++            most: tokens.size.plot.width.max(376.0),
+             focus: cx.focus_look(),
+             ring_min: tokens.size.icon.sm,
+             ring_max: tokens.size.control.md,
+diff --git a/crates/layers/src/ui/panel/row.rs b/crates/layers/src/ui/panel/row.rs
+index da793813f3..1b3079b2d6 100644
+--- a/crates/layers/src/ui/panel/row.rs
++++ b/crates/layers/src/ui/panel/row.rs
+@@ -410,8 +410,11 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+         row = row.heading();
+     }
+ 
+-    let glyph = info.icon.clone().or_else(|| kind_icon(info.kind));
+-    let tiled = size != ThumbSize::None && !compact;
++    // A group without masks is one control high with a small folder, open or closed as its row is, at every thumbnail
++    // size. With a mask it keeps its thumbnail, which the mask's target and clicks go back to.
++    let folder = info.kind == LayerKind::Group && info.masks.is_empty();
++    let glyph = info.icon.clone().or_else(|| if folder && cx.tree.is_open(id) { Some(IconId::new("folder_open")) } else { kind_icon(info.kind) });
++    let tiled = size != ThumbSize::None && !compact && !folder;
+     // A guide or a spine shows its glyph where a thumbnail would be, like a row that asks for no thumbnail.
+     let glyph_only = !info.thumbnail || matches!(info.kind, LayerKind::Guide | LayerKind::Spine);
+     let fit = if tiled { cx.tree.thumb_aspect(&LayerThumb::pixels(id.clone(), contents)) } else { None };

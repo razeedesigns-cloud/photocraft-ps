@@ -33,6 +33,12 @@ jobs:
         run: |
           export CRAFT_I18N_DIR="$(cygpath -w "$PWD/../i18n")"
           rustup target add x86_64-pc-windows-msvc
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          LIBS="$(ls -d "$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")"/git/checkouts/craft-libs-*/5645472*)"
+          test "$(echo "$LIBS" | wc -l)" = 1
+          PATCH="$PWD/../mod/interfaz-ps-libs.patch"
+          (cd "$LIBS" && git apply --verbose "$PATCH")
+          grep -q "let folder = info.kind == LayerKind::Group" "$LIBS/crates/layers/src/ui/panel/row.rs"
           cargo check --release --locked -p photocraft-ui-egui --target x86_64-pc-windows-msvc
       - name: Compilar
         shell: bash
