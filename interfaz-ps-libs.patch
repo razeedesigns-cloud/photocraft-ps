@@ -12,9 +12,18 @@ index db5f1c8ee3..0e24416e12 100644
              ring_min: tokens.size.icon.sm,
              ring_max: tokens.size.control.md,
 diff --git a/crates/layers/src/ui/panel/row.rs b/crates/layers/src/ui/panel/row.rs
-index da793813f3..1b3079b2d6 100644
+index da793813f3..bb1891c52a 100644
 --- a/crates/layers/src/ui/panel/row.rs
 +++ b/crates/layers/src/ui/panel/row.rs
+@@ -59,7 +59,7 @@ const TYPE_INK: Color32 = Color32::from_rgb(0x28, 0x28, 0x28);
+ /// The transparency grid behind a layer's picture, light and dark cells: white and a light grey, the same in every
+ /// theme (the reference application, photocraft#20346). The canvas keeps the theme's checkerboard. An app that
+ /// composites a picture over the grid itself (a thumbnail blended in linear light) takes the same two colours.
+-pub const LAYER_THUMB_CHECKER: [Color32; 2] = [Color32::from_gray(255), Color32::from_gray(204)];
++pub const LAYER_THUMB_CHECKER: [Color32; 2] = [Color32::from_gray(102), Color32::from_gray(51)];
+ 
+ /// How a layer's picture paints: over the layer thumbnail grid.
+ fn layer_picture() -> PicturePaint {
 @@ -410,8 +410,11 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
          row = row.heading();
      }
