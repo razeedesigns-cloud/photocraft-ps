@@ -6,6 +6,7 @@ Modificación personal, no oficial, de PhotoCraft 0.24.6 (https://github.com/sto
 - Layers: las carpetas ocupan una fila baja con un icono chico.
 - Rueda de color más grande, según el ancho del panel.
 - Barra de herramientas más compacta y sin el botón de agregar imágenes.
+- Cursores de Windows en lugar de los iconos de cada herramienta; el pincel conserva su círculo.
 - Barra de menús en gris, separada de la barra de opciones.
 
 GitHub Actions compila `photocraft.exe` y lo deja como artefacto de cada ejecución.

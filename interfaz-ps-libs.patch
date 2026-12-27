@@ -38,3 +38,73 @@ index da793813f3..bb1891c52a 100644
      // A guide or a spine shows its glyph where a thumbnail would be, like a row that asks for no thumbnail.
      let glyph_only = !info.thumbnail || matches!(info.kind, LayerKind::Guide | LayerKind::Spine);
      let fit = if tiled { cx.tree.thumb_aspect(&LayerThumb::pixels(id.clone(), contents)) } else { None };
+diff --git a/crates/ui-contract/src/runtime/cursor.rs b/crates/ui-contract/src/runtime/cursor.rs
+index 71c6bc831b..c13aa6ee77 100644
+--- a/crates/ui-contract/src/runtime/cursor.rs
++++ b/crates/ui-contract/src/runtime/cursor.rs
+@@ -7,7 +7,7 @@ use crate::runtime::egui::{output, pass, viewports};
+ use crate::runtime::frame::PerViewport;
+ use crate::runtime::windows;
+ use craft_behavior::cursor::pick_index;
+-use craft_behavior::{Cursor, CursorIcon, CursorPriority, PaintedCursor};
++use craft_behavior::{Cursor, CursorBadge, CursorIcon, CursorPriority, PaintedCursor, PointerGlyph};
+ use craft_host::target::{Caps, Os};
+ use egui::{Context, Rect, ViewportId};
+ use std::any::Any;
+@@ -142,6 +142,7 @@ pub(crate) fn end_pass(ctx: &Context) {
+             Some(at) => (state.requests.get(at).map(|(cursor, _)| cursor.clone()), state.regions.get(at).copied().flatten()),
+             None => (None, None),
+         };
++        let won = won.map(system_pointer);
+         state.requests.clear();
+         state.regions.clear();
+         state.region = region;
+@@ -161,6 +162,48 @@ pub(crate) fn end_pass(ctx: &Context) {
+     }
+ }
+ 
++/// `cursor` as the system's own pointer, so the user's cursor scheme and size show in place of tool pictures. A mark
++/// (add, subtract) stays beside it. Brush tips, the rotate pointer and the pointers over a path keep their drawing:
++/// no system cursor says what they show.
++fn system_pointer(cursor: Cursor) -> Cursor {
++    let Cursor::Painted(painted) = &cursor else { return cursor };
++    let (base, badge) = match painted {
++        PaintedCursor::Crosshair | PaintedCursor::PreciseCrosshair | PaintedCursor::FourDots => (CursorIcon::Crosshair, None),
++        PaintedCursor::Tool { badge, .. } => (CursorIcon::Crosshair, *badge),
++        PaintedCursor::PointerTool { pointer: PointerGlyph::Crosshair, badge, .. } => (CursorIcon::Crosshair, *badge),
++        PaintedCursor::PointerTool { badge, .. } => (CursorIcon::Default, *badge),
++        PaintedCursor::Arrow { .. } | PaintedCursor::BlackArrow | PaintedCursor::Distort { .. } | PaintedCursor::RotateView => (CursorIcon::Default, None),
++        PaintedCursor::Zoom { out, .. } => (CursorIcon::Default, Some(if *out { CursorBadge::Subtract } else { CursorBadge::Add })),
++        PaintedCursor::Hand => (CursorIcon::Grab, None),
++        PaintedCursor::Grabbing => (CursorIcon::Grabbing, None),
++        PaintedCursor::Move => (CursorIcon::Move, None),
++        PaintedCursor::NotAllowed => (CursorIcon::NotAllowed, None),
++        PaintedCursor::Resize { dir, .. } | PaintedCursor::Skew { dir, .. } => (resize_icon(*dir), None),
++        PaintedCursor::IBeam | PaintedCursor::TypeOn { path: false, .. } => (CursorIcon::Text, None),
++        _ => return cursor,
++    };
++    match badge {
++        Some(badge) => Cursor::Painted(PaintedCursor::badged(base, badge)),
++        None => Cursor::System(base),
++    }
++}
++
++/// The system resize cursor nearest to the screen direction `dir`, either way round.
++fn resize_icon(dir: egui::Vec2) -> CursorIcon {
++    let (x, y) = (dir.x.abs(), dir.y.abs());
++    // The tangent of 22.5 degrees, halfway between an axis and a diagonal.
++    const HALF: f32 = 0.414;
++    if !(dir.x.is_finite() && dir.y.is_finite()) || y <= x * HALF {
++        CursorIcon::ResizeHorizontal
++    } else if x <= y * HALF {
++        CursorIcon::ResizeVertical
++    } else if (dir.x > 0.0) == (dir.y > 0.0) {
++        CursorIcon::ResizeNwSe
++    } else {
++        CursorIcon::ResizeNeSw
++    }
++}
++
+ /// Whether a painted cursor shows in place of the system pointer: only where the shell sets the system cursor
+ /// ([`Caps::SYSTEM_CURSOR`]). A host without it (Wayland with no cursor theme, where a hidden pointer never comes
+ /// back) keeps the system pointer, and no painted cursor is drawn or handed to the window.
