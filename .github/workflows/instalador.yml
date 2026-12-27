@@ -8,8 +8,12 @@ on:
       compilacion:
         description: Numero de la ejecucion que compilo photocraft.exe
         required: true
+      publicar:
+        description: Publicar el instalador como Release
+        type: boolean
+        default: false
 permissions:
-  contents: read
+  contents: write
   actions: read
 jobs:
   instalador:
@@ -71,3 +75,15 @@ jobs:
           path: instalador/salida/Instalador-PhotoCraft-PS.exe
           if-no-files-found: error
           compression-level: 0
+      - name: Publicar
+        if: inputs.publicar || github.event.workflow_run.id == 52153297495
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG=v0.24.6-ps
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "PhotoCraft PS 0.24.6" --notes-file instalador/notas.md
+          fi
+          gh release upload "$TAG" instalador/salida/Instalador-PhotoCraft-PS.exe --clobber
