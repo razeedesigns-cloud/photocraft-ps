@@ -61,26 +61,7 @@ class App:
 
 def nuevo(a):
     r = a.pedir('ui.inspect')['result']; print('   rects:', json.dumps(r.get('rects'))[:600]); return r
-carga(); arranque()
-a = App(7901)
-a.foto('1-inicio'); a.pedir('engine.execute' if False else 'ui.key', key='n', command=True); time.sleep(3)
-r = nuevo(a); ok = bool(r.get('dialogs')); a.foto('2-dialogo')
-def caja(r):
-    for k, v in (r.get('rects') or {}).items():
-        n = v if isinstance(v, list) else [v.get(c) for c in ('x', 'y', 'width', 'height')] if isinstance(v, dict) else None
-        if n and n[2] and n[2] > 800 and 'canvas' not in k: return n
-c = caja(r); print('caja', c)
-x, y = (c[0], c[1]) if c else (255, 81)
-for i, (n, dx, dy) in enumerate([('photo', 132, 52), ('tarjeta', 330, 160), ('mobile', 327, 52), ('print', 168, 52), ('tarjeta2', 125, 160), ('cerrar', 1112, 751)]):
-    a.clic(x + dx, y + dy); a.foto(f'{3 + i}-{n}')
-print('despues de cerrar:', a.dialogos())
-a.pedir('ui.click', x=58, y=146); time.sleep(3); a.foto('9-new-file'); a.tecla('Escape'); a.foto('10-escape'); print('tras escape:', a.dialogos()); a.cerrar()
-b = App(7902, str(pathlib.Path('iconos/barra-256.png').resolve()))
-b.foto('16-abierto')
-b.pedir('ui.move', x=19, y=45); b.foto('17-encima')
-b.clic(19, 45); b.foto('18-recientes'); time.sleep(10); b.foto('19-diez-segundos')
-b.pedir('ui.move', x=900, y=600); b.foto('20-mover')
-b.clic(39, 60); b.foto('21-volver'); b.cerrar()
+carga()
 
 
 # ---- Filtro RAW: una foto inventada grande, la ventana, el raton y las teclas del sistema.
@@ -118,22 +99,60 @@ def ajustar(c, campos):
     d = (c.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]
     for k, v in campos.items(): c.pedir('ui.dialog.set', dialog=str(d.get('dialog') or d.get('id')), field=k, value=v)
 u32.SetProcessDPIAware()
-c = App(7903, foto_grande()); time.sleep(3)
-c.pedir('ui.menu.invoke', id='filter.cameraRaw'); time.sleep(6); c.dialogos()
-h, titulo = ventana('RAW Develop'); print('ventana RAW:', h, titulo, flush=True)
-if h:
-    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 1900, 1040, 4); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(3)
-    x0, y0, w, a = cliente(h); print('cliente', x0, y0, w, a, flush=True)
-    c.foto('30-raw')
-    ajustar(c, {'exposure': 0.6, 'contrast': 25, 'shadows': 30, 'vibrance': 35, 'clarity': 20}); time.sleep(6); c.foto('31-raw-ajustes')
-    col = x0 + w - 309
-    raton(col + 150, y0 + 38 + 149 + 78 + 40 + 23.5, col + 190); time.sleep(3); c.foto('32-raw-arrastre')
-    tecla_so(0x51); time.sleep(3); c.foto('33-raw-Q')
-    tecla_so(0x51); time.sleep(2); c.foto('34-raw-Q-otra-vez')
-    ajustar(c, {'compare': True}); time.sleep(3); c.foto('35-raw-comparar')
-    ajustar(c, {'view': 100}); time.sleep(6); c.foto('36-raw-comparar-100')
-    ajustar(c, {'compare': False, 'view': 'fit'}); time.sleep(2)
-c.cerrar()
+
+# ---- Capas, puntero de la mascara de recorte, Warp Text y lienzo sin barras.
+class BMI(ctypes.Structure):
+    _fields_ = [('n', ctypes.c_uint32), ('w', ctypes.c_int32), ('h', ctypes.c_int32), ('p', ctypes.c_uint16), ('b', ctypes.c_uint16)] + [(f'x{i}', ctypes.c_uint32) for i in range(6)]
+class CI(ctypes.Structure): _fields_ = [('n', ctypes.c_uint32), ('f', ctypes.c_uint32), ('c', ctypes.c_void_p), ('x', ctypes.c_long), ('y', ctypes.c_long)]
+class II(ctypes.Structure): _fields_ = [('i', ctypes.c_int), ('x', ctypes.c_uint32), ('y', ctypes.c_uint32), ('m', ctypes.c_void_p), ('c', ctypes.c_void_p)]
+g32 = ctypes.windll.gdi32
+for f in (u32.GetDC, g32.CreateCompatibleDC, g32.CreateCompatibleBitmap, g32.SelectObject): f.restype = ctypes.c_void_p
+P = ctypes.c_void_p
+def puntero():
+    ci = CI(); ci.n = ctypes.sizeof(CI); u32.GetCursorInfo(ctypes.byref(ci)); return ci.c
+def dibujar_puntero(cual, nombre):
+    dc = u32.GetDC(None); m = g32.CreateCompatibleDC(P(dc)); L = 64; bmp = g32.CreateCompatibleBitmap(P(dc), L, L); g32.SelectObject(P(m), P(bmp))
+    g32.PatBlt(P(m), 0, 0, L, L, 0x00FF0062 if False else 0x00000042); fondo = g32.GetStockObject; fondo.restype = P
+    u32.FillRect(P(m), (ctypes.c_long * 4)(0, 0, L, L), P(fondo(3)))
+    u32.DrawIconEx(P(m), 8, 8, P(cual), 0, 0, 0, None, 3)
+    h = BMI(); h.n = 40; h.w = L; h.h = -L; h.p = 1; h.b = 32; buf = ctypes.create_string_buffer(L * L * 4)
+    g32.GetDIBits(P(m), P(bmp), 0, L, buf, ctypes.byref(h), 0)
+    ii = II(); u32.GetIconInfo(P(cual), ctypes.byref(ii)); print('PUNTERO', nombre, 'punto activo', ii.x, ii.y, flush=True)
+    Image.frombuffer('RGBA', (L, L), buf.raw, 'raw', 'BGRX', 0, 1).resize((L * 6, L * 6), 0).save(CAP / f'{nombre}.png')
+def retrato(w=600, h=900):
+    im = Image.blend(Image.radial_gradient('L').resize((w, h)), Image.effect_mandelbrot((w, h), (-2.0, -1.6, 1.0, 1.6), 60), .4); im = Image.merge('RGB', (im, Image.eval(im, lambda v: v * 3 // 4), Image.eval(im, lambda v: 255 - v)))
+    p = pathlib.Path('retrato.png').resolve(); im.save(p); return str(p)
+def recorrer(x, y0, y1, pre):
+    vistos = {}
+    for y in range(y0, y1, 3):
+        u32.SetCursorPos(x, y); time.sleep(.35); k = puntero()
+        if k and k not in vistos: vistos[k] = y; dibujar_puntero(k, f'{pre}-{len(vistos)}-y{y}')
+    print('RECORRIDO', pre, vistos, flush=True); return vistos
+d = App(7905, retrato()); time.sleep(2)
+def hacer(cmd, **p): r = d.pedir('engine.execute', command=cmd, params=p); time.sleep(.6); return r
+hacer('layer.duplicate'); hacer('layer.smartObjects.convertToSmartObject'); hacer('filter.blur.gaussianBlur', radius=3)
+hacer('layer.new.layer'); hacer('layer.createClippingMask')
+hacer('layer.newAdjustmentLayer.curves'); hacer('layer.createClippingMask')
+hacer('layer.newAdjustmentLayer.exposure', exposure=0.4); hacer('layer.createClippingMask'); time.sleep(3)
+d.foto('50-capas'); hv = ventana('RZ Studio')[0] or ventana('retrato')[0]; print('ventana', hv, flush=True)
+if hv: u32.SetForegroundWindow(P(hv)); time.sleep(1)
+recorrer(330, 190, 420, '51-puntero-sin-alt')
+u32.keybd_event(0x12, 0x38, 0, 0); time.sleep(.5)
+vistos = recorrer(330, 190, 760, '52-puntero-alt'); d.foto('53-con-alt'); u32.keybd_event(0x12, 0x38, 2, 0); time.sleep(.5); d.tecla('Escape')
+r = hacer('type.create', x=60, y=460, text='Zona Vibes', size=90, color='#ffffff'); time.sleep(2); d.foto('54-texto')
+d.pedir('ui.menu.invoke', id='type.warpText'); time.sleep(3); dl = d.dialogos(); d.foto('55-warp-abierto')
+ajustar(d, {'style': 'arcLower', 'bend': 35}); time.sleep(4); d.foto('56-warp-arc-lower')
+hw = ventana('Warp Text')[0]; print('ventana warp:', hw, cliente(hw) if hw else None, flush=True)
+if hw:
+    x0, y0, w, al = cliente(hw); u32.SetForegroundWindow(P(hw)); time.sleep(1)
+    raton(x0 + 16 + 17 + 102, y0 + 16 + 84 + 47 + 26, x0 + 16 + 17 + 150); time.sleep(4); d.dialogos(); d.foto('57-warp-arrastre')
+    raton(x0 + 16 + 140, y0 + 16 + 9); time.sleep(3); d.foto('58-warp-lista'); tecla_so(0x1B)
+    for i, e in enumerate(('flag', 'fisheye', 'twist')): ajustar(d, {'style': e, 'bend': 50, 'horizontalDistortion': 0}); time.sleep(3); d.foto(f'59-warp-{e}')
+    ajustar(d, {'style': 'arch', 'bend': 40}); time.sleep(2)
+di = (d.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]
+d.pedir('ui.dialog.confirm', dialog=str(di.get('dialog') or di.get('id'))); time.sleep(3); quedan = d.dialogos(); d.foto('60-warp-aplicado')
+assert not quedan, 'Warp Text no se cerro'
+d.cerrar()
 
 # Las secciones, en una ventana chica y con pausas largas: esta maquina dibuja sin placa de video.
 c = App(7904, foto_grande(900, 600)); time.sleep(3)
@@ -155,12 +174,6 @@ if h:
     c.foto('41-titulos')
     for t in (.12, 0, 0): apretar(x0 + w - 309 - 31, y0 + a - 59 - 20, t); estado('boton comparar')
     c.foto('47-boton')
-    def abrir(*n): ajustar(c, {'sections': list(n)}); time.sleep(2); u32.SetCursorPos(int(x0 + 200), int(y0 + 300)); time.sleep(1); u32.SetCursorPos(int(x0 + 220), int(y0 + 300)); time.sleep(4)
-    abrir('detail', 'sharpen_amount', 'noise_luminance', 'noise_color', 'calibration'); c.foto('44-detalle')
-    # Ventana minima, para que cada cuadro salga rapido.
-    t = time.time(); u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 640, 480, 4); print('ESTADO achicar tardo', round(time.time() - t, 1), 'colgada:', u32.IsHungAppWindow(ctypes.c_void_p(h)), flush=True); time.sleep(6); x0, y0, w, a = cliente(h); X = x0 + w - 242; arriba = y0 + 39 + 149
-    for n in range(4): apretar(X, arriba + 100); estado('light chica ' + str(n))
-    for n in range(4): apretar(x0 + w - 309 + 187, arriba + 19); estado('B&W ' + str(n))
 # OK aplica el filtro y cierra: si no, no se publica.
 if h:
     u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 900, 1040, 4); time.sleep(5); x0, y0, w, a = cliente(h)
