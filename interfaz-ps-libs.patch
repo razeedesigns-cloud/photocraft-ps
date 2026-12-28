@@ -13,10 +13,10 @@ index db5f1c8ee3..0e24416e12 100644
              ring_max: tokens.size.control.md,
 diff --git a/crates/imaging/src/ui/raw_develop/camera.rs b/crates/imaging/src/ui/raw_develop/camera.rs
 new file mode 100644
-index 0000000000..ab6aeddf79
+index 0000000000..907cdbd118
 --- /dev/null
 +++ b/crates/imaging/src/ui/raw_develop/camera.rs
-@@ -0,0 +1,1230 @@
+@@ -0,0 +1,1254 @@
 +//! The arrangement of the RAW Develop window after the reference application's raw filter: a title bar with the file's
 +//! name, the picture on a dark ground with a zoom bar under it, the histogram over the Edit column, and a strip of tools
 +//! at the end edge. The sizes are the reference's at 100 %.
@@ -60,6 +60,8 @@ index 0000000000..ab6aeddf79
 +/// The title bar's height.
 +pub(super) const TITLE: f32 = 38.0;
 +const TOOLS: f32 = 40.0;
++/// The height of the row of OK and Cancel.
++const FOOT: f32 = 59.0;
 +/// The Edit column with the room of its scroll bar, as wide as the histogram.
 +const SIDE: f32 = 269.0;
 +const COLUMN: f32 = 254.0;
@@ -199,7 +201,20 @@ index 0000000000..ab6aeddf79
 +}
 +
 +impl Parts {
-+    pub(super) fn of(room: Rect) -> Self {
++    /// The parts in the body of `ui`. The room reaches down to the reference's row of buttons, over the empty space the
++    /// dialog keeps above its own.
++    pub(super) fn within(ui: &mut Ui) -> Self {
++        let mut room = ui.available_rect_before_wrap();
++        let window = ui.ctx().content_rect();
++        let foot = window.bottom() - FOOT;
++        if foot > room.bottom() && foot - room.bottom() < FOOT {
++            room.max.y = foot;
++            ui.set_clip_rect(ui.clip_rect().union(room));
++        }
++        Self::of(room)
++    }
++
++    fn of(room: Rect) -> Self {
 +        let tools = Rect::from_min_max(pos2(room.right() - TOOLS, room.top()), room.max);
 +        let side = Rect::from_min_max(pos2(tools.left() - SIDE, room.top()), pos2(tools.left(), room.bottom()));
 +        let start = Rect::from_min_max(room.min, pos2(side.left(), room.bottom()));
@@ -238,9 +253,18 @@ index 0000000000..ab6aeddf79
 +/// Whether `response` was clicked, once a frame: a frame that lays itself out again shows the same click to each of its
 +/// passes, and a toggle taken twice would do nothing.
 +fn tapped(response: &Response) -> bool {
-+    if !response.clicked() {
-+        return false;
-+    }
++    response.clicked() && once(response)
++}
++
++/// Whether `response` was pressed, once a frame. The headings and marks of the column act on the press, as its sliders
++/// do, so a slow frame between press and release loses nothing.
++fn pressed(response: &Response) -> bool {
++    let (down, by_pointer) = response.ctx.input(|input| (input.pointer.primary_pressed(), input.pointer.primary_clicked()));
++    ((down && response.is_pointer_button_down_on()) || (response.clicked() && !by_pointer)) && once(response)
++}
++
++/// Whether this frame has not acted on `response` yet.
++fn once(response: &Response) -> bool {
 +    let (key, frame) = (response.id.with("raw-tapped"), response.ctx.cumulative_frame_nr());
 +    response.ctx.data_mut(|data| {
 +        let taken = data.get_temp::<u64>(key) == Some(frame);
@@ -651,7 +675,7 @@ index 0000000000..ab6aeddf79
 +        let eye = Rect::from_center_size(pos2(self.left + 236.0, bar.center().y), vec2(24.0, 24.0));
 +        let id = self.ui.id().with(("raw-section", key));
 +        let response = press(self.ui, Rect::from_min_max(bar.min, pos2(eye.left(), bar.bottom())), id, label);
-+        if tapped(&response) && !self.look.closed.remove(key) {
++        if pressed(&response) && !self.look.closed.remove(key) {
 +            self.look.closed.insert(key);
 +        }
 +        let open = !self.look.closed.contains(key);
@@ -725,7 +749,7 @@ index 0000000000..ab6aeddf79
 +                vec![c + vec2(4.0, -5.5), c + vec2(4.0, 5.5), c + vec2(-6.0, 0.0)]
 +            };
 +            self.ui.painter().add(Shape::convex_polygon(mark, Color32::from_rgb(0xd0, 0xd0, 0xd0), Stroke::NONE));
-+            if tapped(&press(self.ui, Rect::from_center_size(c, vec2(18.0, 18.0)), row.key.with("more"), "More")) {
++            if pressed(&press(self.ui, Rect::from_center_size(c, vec2(18.0, 18.0)), row.key.with("more"), "More")) {
 +                if open {
 +                    self.look.expanded.remove(key);
 +                } else {
@@ -1434,7 +1458,7 @@ index 036679fa1f..bf3918b298 100644
      Wheel { word: |w| &w.wheel_midtones, get: |s| &s.grade_midtones, get_mut: |s| &mut s.grade_midtones },
      Wheel { word: |w| &w.wheel_highlights, get: |s| &s.grade_highlights, get_mut: |s| &mut s.grade_highlights },
 diff --git a/crates/imaging/src/ui/raw_develop/mod.rs b/crates/imaging/src/ui/raw_develop/mod.rs
-index d528e75d36..b73816d080 100644
+index d528e75d36..465f36c674 100644
 --- a/crates/imaging/src/ui/raw_develop/mod.rs
 +++ b/crates/imaging/src/ui/raw_develop/mod.rs
 @@ -14,6 +14,7 @@
@@ -1941,7 +1965,7 @@ index d528e75d36..b73816d080 100644
 -                                if show_strip && !vertical {
 -                                    strip(ui);
 -                                }
-+                        let parts = camera::Parts::of(ui.available_rect_before_wrap());
++                        let parts = camera::Parts::within(ui);
 +                        if let Some(progress) = w.save_progress {
 +                            let room = parts.picture.with_min_y(parts.picture.bottom() - 40.0);
 +                            let stop = ui.scope_builder(UiBuilder::new().id_salt("raw-saving").max_rect(room), |ui| {
