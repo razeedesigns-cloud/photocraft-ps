@@ -13,10 +13,10 @@ index db5f1c8ee3..0e24416e12 100644
              ring_max: tokens.size.control.md,
 diff --git a/crates/imaging/src/ui/raw_develop/camera.rs b/crates/imaging/src/ui/raw_develop/camera.rs
 new file mode 100644
-index 0000000000..ea1ad6ce99
+index 0000000000..db9a2ba0a0
 --- /dev/null
 +++ b/crates/imaging/src/ui/raw_develop/camera.rs
-@@ -0,0 +1,1180 @@
+@@ -0,0 +1,1199 @@
 +//! The arrangement of the RAW Develop window after the reference application's raw filter: a title bar with the file's
 +//! name, the picture on a dark ground with a zoom bar under it, the histogram over the Edit column, and a strip of tools
 +//! at the end edge. The sizes are the reference's at 100 %.
@@ -256,7 +256,7 @@ index 0000000000..ea1ad6ce99
 +/// pictures.
 +pub(super) fn title_bar(ui: &mut Ui, words: &RawDevelopWords, name: &str, images: bool) -> Option<Title> {
 +    let env = Env::of(ui);
-+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITLE - 8.0), Sense::hover());
++    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITLE), Sense::hover());
 +    ui.painter().text(bar.center(), Align2::CENTER_CENTER, name, plain(12.5), TEXT);
 +    let mut asked = None;
 +    let at = |x: f32| pos2(bar.right() - x, bar.center().y);
@@ -673,7 +673,7 @@ index 0000000000..ea1ad6ce99
 +        let shown = NumberField::new(Label::from(row.label.to_owned()), Bind::given(Some(f64::from(row.value))))
 +            .id_salt(row.key)
 +            .range(f64::from(row.range.0)..=f64::from(row.range.1))
-+            .codec(NumberCodec::new(self.env.units().reader(None), decimals))
++            .codec(NumberCodec::new(self.env.units().reader(None), decimals).fixed())
 +            .step(f64::from(row.step))
 +            .show_at(self.ui, field);
 +        let base = self.base;
@@ -1172,6 +1172,8 @@ index 0000000000..ea1ad6ce99
 +    ui.painter().rect_filled(rect.with_min_y(rect.top() - 2.0), CornerRadius::ZERO, PANEL);
 +    ui.painter().hline(rect.x_range(), rect.top() - 1.0, Stroke::new(2.0, LINE));
 +    ui.painter().vline(rect.left(), rect.y_range(), Stroke::new(1.0, LINE));
++    // How far the column is scrolled, and how high it is.
++    let mut extent = (0.0, 0.0);
 +    let shown = Stack::new().id_salt("raw-column").fill().scroll(Scroll::vertical()).show_at(ui, rect, |ui, _| {
 +        let origin = ui.available_rect_before_wrap().min;
 +        let env = Env::of(ui);
@@ -1188,9 +1190,26 @@ index 0000000000..ea1ad6ce99
 +        };
 +        column.sections(demosaic);
 +        let (out, height) = (column.out, column.y - origin.y);
++        extent = (rect.top() - origin.y, height);
 +        ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(COLUMN, height)));
 +        out
 +    });
++    // The bar of the reference over the system's thin one, which keeps the pointer: a wide thumb between two arrows.
++    let bar = Rect::from_min_max(pos2(rect.left() + COLUMN, rect.top()), rect.max);
++    let painter = ui.painter();
++    painter.rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(0x29, 0x29, 0x29));
++    let (offset, height) = extent;
++    if height > rect.height() {
++        let c = bar.center().x;
++        for (y, d) in [(bar.top() + 7.0, 1.0), (bar.bottom() - 7.0, -1.0)] {
++            let arrow = vec![pos2(c - 3.5, y + 2.0 * d), pos2(c, y - 1.5 * d), pos2(c + 3.5, y + 2.0 * d)];
++            painter.line(arrow, Stroke::new(1.0, Color32::from_rgb(0xa0, 0xa0, 0xa0)));
++        }
++        let room = bar.shrink2(vec2(0.0, 15.0));
++        let top = room.top() + room.height() * (offset / height).clamp(0.0, 1.0);
++        let bottom = (top + room.height() * rect.height() / height).min(room.bottom());
++        painter.rect_filled(Rect::from_x_y_ranges(bar.x_range(), top..=bottom), CornerRadius::ZERO, Color32::from_rgb(0x6a, 0x6a, 0x6a));
++    }
 +    let out = shown.inner.unwrap_or_default();
 +    if !out.edit.is_empty() || out.auto {
 +        ui.ctx().request_repaint();
@@ -1384,7 +1403,7 @@ index 036679fa1f..bf3918b298 100644
      Wheel { word: |w| &w.wheel_midtones, get: |s| &s.grade_midtones, get_mut: |s| &mut s.grade_midtones },
      Wheel { word: |w| &w.wheel_highlights, get: |s| &s.grade_highlights, get_mut: |s| &mut s.grade_highlights },
 diff --git a/crates/imaging/src/ui/raw_develop/mod.rs b/crates/imaging/src/ui/raw_develop/mod.rs
-index d528e75d36..dc65bb5d79 100644
+index d528e75d36..53981bd173 100644
 --- a/crates/imaging/src/ui/raw_develop/mod.rs
 +++ b/crates/imaging/src/ui/raw_develop/mod.rs
 @@ -14,6 +14,7 @@
@@ -1405,7 +1424,7 @@ index d528e75d36..dc65bb5d79 100644
  
  use craft_behavior::edit_history::Step;
  use craft_behavior::kurbo::Rect as DocRect;
-@@ -41,20 +41,21 @@ use craft_theme::TypeRole;
+@@ -41,20 +41,22 @@ use craft_theme::TypeRole;
  use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, ZoomTool};
  use craft_ui::contract::{Bind, Pattern, Politeness, Remember as _, Show as _, ShowContainer as _, announce};
  use craft_ui::dialog::{
@@ -1428,11 +1447,12 @@ index d528e75d36..dc65bb5d79 100644
 -use egui::{Context, Id, Ui};
 +use craft_ui::sections::{DialogButtonLook, DialogRole, FooterButton};
 +use craft_ui::style::DataColor;
++use craft_ui::text::NumberLook;
 +use egui::{Context, Id, Ui, UiBuilder};
  
  pub use commands::RawDevelopCommands;
  pub use controls::{RawDevelopPanel, RawDevelopPanelOutput};
-@@ -75,6 +76,10 @@ use crate::ui::live_preview::settings_hash;
+@@ -75,6 +77,10 @@ use crate::ui::live_preview::settings_hash;
  use crate::ui::scopes::{ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePanel, ScopePanelState, ScopeSettings};
  use grid::Mark;
  
@@ -1443,7 +1463,7 @@ index d528e75d36..dc65bb5d79 100644
  /// The saved slot of the scope's settings, shared by every open of the workspace.
  const SCOPE_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.scope");
  /// The saved slot of how the raws are browsed (grid view, sort, filmstrip orientation and what its tiles show).
-@@ -353,8 +358,6 @@ enum RawTool {
+@@ -353,8 +359,6 @@ enum RawTool {
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  enum Footer {
      Finish(RawFinish),
@@ -1452,7 +1472,7 @@ index d528e75d36..dc65bb5d79 100644
      Cancel,
  }
  
-@@ -384,6 +387,10 @@ enum Action {
+@@ -384,6 +388,10 @@ enum Action {
      Saved(SaveImagesOptions),
      /// Stop Saving.
      StopSaving,
@@ -1463,7 +1483,7 @@ index d528e75d36..dc65bb5d79 100644
  }
  
  /// The RAW Develop workspace, titled "RAW Develop (name)" or "RAW Develop Filter (layer)".
-@@ -452,9 +459,9 @@ pub struct RawDevelopWorkspace {
+@@ -452,9 +460,9 @@ pub struct RawDevelopWorkspace {
      /// A batch of automation fields runs: what waits for it to succeed.
      batch: Option<Batch>,
      navigation: NavigationOptions,
@@ -1474,7 +1494,7 @@ index d528e75d36..dc65bb5d79 100644
      tool: RawTool,
      zoom_tool: Option<ZoomTool>,
      canvas: Option<Id>,
-@@ -470,7 +477,6 @@ pub struct RawDevelopWorkspace {
+@@ -470,7 +478,6 @@ pub struct RawDevelopWorkspace {
      /// The Alt-drag of Exposure, Whites or Blacks that shows the clipping overlay while it lasts.
      diagnostic: Option<ClippingDiagnostic>,
      status: Option<Label>,
@@ -1482,7 +1502,7 @@ index d528e75d36..dc65bb5d79 100644
      /// The develop a slider drag's newer settings wait behind.
      coalesce: preview::Coalesce,
      queued: Vec<RawDevelopEvent>,
-@@ -521,9 +527,9 @@ impl RawDevelopWorkspace {
+@@ -521,9 +528,9 @@ impl RawDevelopWorkspace {
              filmstrip: open.filmstrip,
              current: open.current,
              navigation: open.navigation,
@@ -1493,7 +1513,7 @@ index d528e75d36..dc65bb5d79 100644
              tool: RawTool::default(),
              zoom_tool: None,
              canvas: None,
-@@ -536,7 +542,6 @@ impl RawDevelopWorkspace {
+@@ -536,7 +543,6 @@ impl RawDevelopWorkspace {
              sampler_cache: SamplerCache::default(),
              diagnostic: None,
              status: None,
@@ -1501,7 +1521,7 @@ index d528e75d36..dc65bb5d79 100644
              coalesce: preview::Coalesce::default(),
              queued: Vec::new(),
              requested: None,
-@@ -1187,397 +1192,407 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1187,397 +1193,407 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
          if self.target == RawTarget::OpenRaw {
              plan.push((Footer::Finish(RawFinish::Done), finishing(FooterButton::new(words.done.clone(), DialogRole::Other))));
          }
@@ -1576,7 +1596,7 @@ index d528e75d36..dc65bb5d79 100644
 -                    if let Some(demosaic) = demosaic {
 -                        panel = panel.demosaic(demosaic);
 +        let set_look = |overrides: &mut craft_ui::runtime::env::Overrides| {
-+            overrides.values.set(DialogButtonLook::Quiet);
++            overrides.values.set(DialogButtonLook::Quiet).set(NumberLook::Inline);
 +        };
 +        let shown = with_env(ui, set_look, |ui| {
 +            FullWindowDialog::new(title)
@@ -2077,7 +2097,7 @@ index d528e75d36..dc65bb5d79 100644
 +                                        });
 +                                        let (was, now) = (view.view(), own.view());
 +                                        let moved = (was.zoom - now.zoom).abs() > 1e-9 || (was.center - now.center).hypot() > 1e-6;
-+                                        lead = (moved && shown.inner.response.contains_pointer()).then_some(own);
++                                        lead = (moved && !(own.is_fit() && view.is_fit()) && shown.inner.response.contains_pointer()).then_some(own);
 +                                        before_hover = shown.inner.hover;
 +                                    }
 +                                    let samplers = &w.samplers;
@@ -2263,7 +2283,7 @@ index d528e75d36..dc65bb5d79 100644
  
          let output = shown.output;
          let mut events = std::mem::take(&mut self.queued);
-@@ -1595,6 +1610,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1595,6 +1611,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                  Action::Save(command) => self.run_save(&ctx, command),
                  Action::Saved(options) => self.start_save(&ctx, options, true),
                  Action::StopSaving => events.push(RawDevelopEvent::StopSaving),
@@ -2272,7 +2292,7 @@ index d528e75d36..dc65bb5d79 100644
                  Action::Mark(mark) => {
                      let targets = self.targets();
                      self.mark(mark, &targets);
-@@ -1609,11 +1626,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1609,11 +1627,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
          self.announce_selection(&ctx, &words);
  
          let footer = output.picked.and_then(|index| kinds.get(index)).copied();
@@ -2284,7 +2304,7 @@ index d528e75d36..dc65bb5d79 100644
          let finish = match footer {
              Some(Footer::Finish(finish)) => finish,
              _ => self.target.accept(),
-@@ -1632,6 +1644,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1632,6 +1645,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
          let mut fields = serde_fields(&self.settings)?;
          if let serde_json::Value::Object(map) = &mut fields {
              map.insert("before".to_owned(), serde_json::Value::Bool(self.before));
@@ -2292,7 +2312,7 @@ index d528e75d36..dc65bb5d79 100644
              map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
              let view = if self.view.is_fit() { serde_json::Value::from("fit") } else { serde_json::Value::from(self.view.zoom_percent()) };
              map.insert("view".to_owned(), view);
-@@ -1729,6 +1742,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1729,6 +1743,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                  self.before = flag(field, &value)?;
                  Ok(())
              }
@@ -2455,7 +2475,7 @@ index da793813f3..bb1891c52a 100644
      let glyph_only = !info.thumbnail || matches!(info.kind, LayerKind::Guide | LayerKind::Spine);
      let fit = if tiled { cx.tree.thumb_aspect(&LayerThumb::pixels(id.clone(), contents)) } else { None };
 diff --git a/crates/ui-canvas/src/canvas/full_window.rs b/crates/ui-canvas/src/canvas/full_window.rs
-index ac358f8cf3..3cd4e02e9d 100644
+index ac358f8cf3..98aeba5911 100644
 --- a/crates/ui-canvas/src/canvas/full_window.rs
 +++ b/crates/ui-canvas/src/canvas/full_window.rs
 @@ -86,6 +86,7 @@ pub struct FullWindowDialog<'a> {
@@ -2489,13 +2509,26 @@ index ac358f8cf3..3cd4e02e9d 100644
 +    #[must_use]
 +    pub fn bar(mut self, content: impl FnMut(&mut Ui, &mut BodyCx<'_>) + 'a) -> Self {
 +        self.bar = Some(Box::new(content));
-+        self
++        self.place_footer()
 +    }
 +
      /// Who gets Enter: the dialog's submit, or the body.
      #[must_use]
      pub fn enter(mut self, rule: EnterRule) -> Self {
-@@ -284,6 +300,10 @@ impl Container for FullWindowDialog<'_> {
+@@ -229,7 +245,11 @@ impl<'a> FullWindowDialog<'a> {
+ 
+     /// The footer region: among the side columns when there are any, else across the dialog's foot.
+     fn footer_region(&self) -> FooterRegion {
+-        FOOTER.inset(Pad::Regular).place(if self.sides.is_some() { self.side_footer.place() } else { FooterPlace::Across })
++        FOOTER.inset(if self.bar.is_some() { Pad::Dialog } else { Pad::Regular }).place(if self.sides.is_some() {
++            self.side_footer.place()
++        } else {
++            FooterPlace::Across
++        })
+     }
+ 
+     fn place_footer(mut self) -> Self {
+@@ -284,6 +304,10 @@ impl Container for FullWindowDialog<'_> {
          if self.props.outer_edit {
              outer::keep(ui.ctx(), cx);
          }
@@ -2592,6 +2625,22 @@ index 4eceb74b99..377c267ae0 100644
      };
      let radius = match kind {
          K::Background | K::Canvas | K::Chrome | K::Scrim | K::Brand | K::ToolPalette => 0.0,
+diff --git a/crates/ui-panels/src/dialog/frame.rs b/crates/ui-panels/src/dialog/frame.rs
+index c59cd81af5..a194f2e002 100644
+--- a/crates/ui-panels/src/dialog/frame.rs
++++ b/crates/ui-panels/src/dialog/frame.rs
+@@ -309,7 +309,10 @@ pub(crate) fn footer_in(
+         // in the place and scope it has under their column, so its controls keep their state and focus.
+         let across = cx.footer_across();
+         // Their row stays on one line, so it measures as wide as it stands and is not taken when it does not fit.
+-        let bar = if across { bar.one_line() } else { bar };
++        // The quiet pair of a full-window editor is short: its row never wraps, so it takes the height of one line.
++        let quiet =
++            !column && crate::runtime::env::Env::of(ui).get::<crate::sections::DialogButtonLook>() == crate::sections::DialogButtonLook::Quiet;
++        let bar = if across || quiet { bar.one_line() } else { bar };
+         *picked = if column {
+             bar.column().show_footer(ui).picked
+         } else if content.is_some() && !across {
 diff --git a/crates/ui-panels/src/sections/footer.rs b/crates/ui-panels/src/sections/footer.rs
 index 723ab648e3..75ce7ad3f7 100644
 --- a/crates/ui-panels/src/sections/footer.rs

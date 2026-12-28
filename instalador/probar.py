@@ -27,7 +27,7 @@ def arranque():
 class App:
     def __init__(self, puerto, *archivos):
         env = dict(os.environ, PHOTOCRAFT_CONTROL_TOKEN=TOKEN)
-        self.p = subprocess.Popen([EXE, '--new-instance', '--control', str(puerto), '--automation-write-root', str(CAP), *archivos], env=env)
+        self.p = subprocess.Popen([EXE, '--new-instance', '--control', str(puerto), '--automation-write-root', str(CAP), *archivos], env=env, stderr=subprocess.STDOUT)
         for _ in range(60):
             try: self.s = socket.create_connection(('127.0.0.1', puerto), 60); break
             except OSError: time.sleep(1)
@@ -126,25 +126,25 @@ if h:
     ajustar(c, {'compare': False, 'view': 'fit'}); time.sleep(2)
 c.cerrar()
 
-# Las secciones, con una foto chica para que la maquina sin placa de video no se atrase.
-c = App(7904, foto_grande(1200, 800)); time.sleep(3)
+# Las secciones, en una ventana chica y con pausas largas: esta maquina dibuja sin placa de video.
+c = App(7904, foto_grande(900, 600)); time.sleep(3)
 c.pedir('ui.menu.invoke', id='filter.cameraRaw'); time.sleep(5); h, titulo = ventana('RAW Develop')
 if h:
-    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 1900, 1040, 4); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(4)
-    x0, y0, w, a = cliente(h); X = x0 + w - 242
-    def cabeza(y): raton(X, y); time.sleep(1.5)
-    for y in (753, 552, 311): cabeza(y)
-    time.sleep(2); c.foto('40-secciones')
-    for n, y in (('curva', 431), ('mezclador', 471), ('gradacion', 511)):
-        cabeza(y); time.sleep(1); c.foto('41-' + n)
-        if n == 'gradacion': raton(X + 75, 660); time.sleep(2); c.foto('42-rueda')
+    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 1000, 1040, 4); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(6)
+    x0, y0, w, a = cliente(h); X = x0 + w - 242; arriba = y0 + 39 + 149
+    def cabeza(y): raton(X, arriba + y); time.sleep(4); c.pedir('ui.inspect')
+    c.foto('40-todo')
+    for y in (543, 342, 100): cabeza(y)
+    c.foto('41-cerradas')
+    for n, y in (('curva', 220), ('mezclador', 260), ('gradacion', 300)):
+        cabeza(y); c.foto('42-' + n)
+        if n == 'gradacion': raton(X + 75, arriba + 430); time.sleep(5); c.foto('43-rueda')
         cabeza(y)
-    for y in (595, 595 + 34 + 90): raton(X + 163, y)
-    c.foto('43-detalle')
-    u32.SetCursorPos(int(X), int(y0 + 600)); time.sleep(.3)
+    for y in (369, 369 + 34 + 90): raton(X + 163, arriba + y); time.sleep(4)
+    c.pedir('ui.inspect'); c.foto('44-detalle')
+    u32.SetCursorPos(int(X), int(arriba + 500)); time.sleep(.3)
     for _ in range(12): u32.mouse_event(0x800, 0, 0, ctypes.c_ulong(-120 & 0xffffffff), 0); time.sleep(.1)
-    time.sleep(1); c.foto('44-abajo')
-    tecla_so(0x51); time.sleep(2); c.foto('45-Q')
-    t = time.time(); raton(x0 + 400, y0 + 400, x0 + 500); c.pedir('ui.inspect'); print('respuesta', round(time.time() - t, 2), 's', flush=True)
-    c.foto('46-mover')
+    time.sleep(6); c.pedir('ui.inspect'); c.foto('45-abajo')
+    u32.SetCursorPos(int(x0 + 200), int(arriba + 200)); tecla_so(0x51); time.sleep(6); c.foto('46-Q')
+    print('quieto', flush=True); time.sleep(12); c.pedir('ui.inspect')
 c.cerrar()
