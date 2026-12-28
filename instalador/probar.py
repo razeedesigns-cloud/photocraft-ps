@@ -137,12 +137,19 @@ if h:
     def cabeza(y): toque(X, arriba + y)
     def estado(que):
         d = (c.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]; d = d.get('fields', d)
-        print('ESTADO', que, {k: d.get(k) for k in ('sections', 'compare', 'shadows', 'whites', 'exposure')} if 'sections' in d else list(d)[:12], flush=True)
+        print('ESTADO', que, {k: d.get(k) for k in ('sections', 'compare', 'shadows', 'whites', 'exposure', 'saturation')} if 'sections' in d else list(d)[:12], flush=True)
     estado('abierta'); c.foto('40-todo')
-    # Ventana minima, para que cada cuadro salga rapido: los titulos con clics de verdad.
-    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 640, 480, 4); time.sleep(6); x0, y0, w, a = cliente(h); X = x0 + w - 242; arriba = y0 + 39 + 149; print('cliente', x0, y0, w, a, flush=True)
-    u32.SetCursorPos(int(X), int(arriba + 100)); time.sleep(3)
-    for n in range(8):
-        u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.09); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(2.5); estado('light ' + str(n))
-    c.foto('41-chica')
+    def apretar(x, y, t=.12):
+        u32.SetCursorPos(int(x), int(y)); time.sleep(2.5); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(t); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(3.5)
+    for n, y in (('effects cerrar', 543), ('color cerrar', 342), ('light cerrar', 100), ('light abrir', 100), ('light cerrar', 100), ('light abrir', 100)):
+        apretar(X, arriba + y); estado(n)
+    c.foto('41-titulos')
+    for t in (.12, 0, 0): apretar(x0 + w - 309 - 31, y0 + a - 59 - 20, t); estado('boton comparar')
+    c.foto('47-boton')
+    def abrir(*n): ajustar(c, {'sections': list(n)}); time.sleep(2); u32.SetCursorPos(int(x0 + 200), int(y0 + 300)); time.sleep(1); u32.SetCursorPos(int(x0 + 220), int(y0 + 300)); time.sleep(4)
+    abrir('detail', 'sharpen_amount', 'noise_luminance', 'noise_color', 'calibration'); c.foto('44-detalle')
+    # Ventana minima, para que cada cuadro salga rapido.
+    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 640, 480, 4); time.sleep(6); x0, y0, w, a = cliente(h); X = x0 + w - 242; arriba = y0 + 39 + 149
+    for n in range(4): apretar(X, arriba + 100); estado('light chica ' + str(n))
+    for n in range(4): apretar(x0 + w - 309 + 187, arriba + 19); estado('B&W ' + str(n))
 c.cerrar()

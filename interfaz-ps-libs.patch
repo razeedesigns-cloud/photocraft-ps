@@ -13,10 +13,10 @@ index db5f1c8ee3..0e24416e12 100644
              ring_max: tokens.size.control.md,
 diff --git a/crates/imaging/src/ui/raw_develop/camera.rs b/crates/imaging/src/ui/raw_develop/camera.rs
 new file mode 100644
-index 0000000000..907cdbd118
+index 0000000000..4977db50d2
 --- /dev/null
 +++ b/crates/imaging/src/ui/raw_develop/camera.rs
-@@ -0,0 +1,1254 @@
+@@ -0,0 +1,1238 @@
 +//! The arrangement of the RAW Develop window after the reference application's raw filter: a title bar with the file's
 +//! name, the picture on a dark ground with a zoom bar under it, the histogram over the Edit column, and a strip of tools
 +//! at the end edge. The sizes are the reference's at 100 %.
@@ -250,27 +250,11 @@ index 0000000000..907cdbd118
 +    response
 +}
 +
-+/// Whether `response` was clicked, once a frame: a frame that lays itself out again shows the same click to each of its
-+/// passes, and a toggle taken twice would do nothing.
-+fn tapped(response: &Response) -> bool {
-+    response.clicked() && once(response)
-+}
-+
-+/// Whether `response` was pressed, once a frame. The headings and marks of the column act on the press, as its sliders
-+/// do, so a slow frame between press and release loses nothing.
++/// Whether `response` was pressed. The headings and marks of the column act on the press, as its sliders do, so a slow
++/// frame between press and release loses nothing. A second pass of the same frame has no press left to act on.
 +fn pressed(response: &Response) -> bool {
 +    let (down, by_pointer) = response.ctx.input(|input| (input.pointer.primary_pressed(), input.pointer.primary_clicked()));
-+    ((down && response.is_pointer_button_down_on()) || (response.clicked() && !by_pointer)) && once(response)
-+}
-+
-+/// Whether this frame has not acted on `response` yet.
-+fn once(response: &Response) -> bool {
-+    let (key, frame) = (response.id.with("raw-tapped"), response.ctx.cumulative_frame_nr());
-+    response.ctx.data_mut(|data| {
-+        let taken = data.get_temp::<u64>(key) == Some(frame);
-+        data.insert_temp(key, frame);
-+        !taken
-+    })
++    (down && response.is_pointer_button_down_on()) || (response.clicked() && !by_pointer)
 +}
 +
 +/// A small framed button; `None` when it is not available.
@@ -293,7 +277,7 @@ index 0000000000..907cdbd118
 +    painter.rect_filled(rect, CornerRadius::same(2), fill);
 +    painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, BOX_EDGE), StrokeKind::Inside);
 +    painter.text(rect.center(), Align2::CENTER_CENTER, label, plain(11.0), TEXT);
-+    tapped(&response)
++    response.clicked()
 +}
 +
 +/// The tooltip of what the reference has and this program does not.
@@ -320,7 +304,7 @@ index 0000000000..907cdbd118
 +    let label = if images { "Save Images…" } else { words.save_settings.as_str() };
 +    let save = press(ui, slot(87.0), ui.id().with("raw-save"), label);
 +    icon(ui, &env, "import", at(87.0), 18.0, if save.hovered() { Color32::WHITE } else { ICON });
-+    if tapped(&save.on_hover_text(label)) {
++    if save.on_hover_text(label).clicked() {
 +        asked = Some(Title::Save);
 +    }
 +    let gear = IconButton::new(IconId::new("settings"))
@@ -341,7 +325,7 @@ index 0000000000..907cdbd118
 +    ui.painter().vline(at(33.0).x, bar.y_range().shrink(4.0), Stroke::new(1.0, LINE));
 +    let full = press(ui, slot(12.0), ui.id().with("raw-full"), "Full Size");
 +    icon(ui, &env, "maximize_2", at(12.0), 16.0, if full.hovered() { Color32::WHITE } else { ICON });
-+    if tapped(&full.on_hover_text("Full Size")) {
++    if full.on_hover_text("Full Size").clicked() {
 +        let maximized = ui.ctx().input(|input| input.viewport().maximized.unwrap_or(false));
 +        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
 +    }
@@ -397,7 +381,7 @@ index 0000000000..907cdbd118
 +            lit(rect);
 +        }
 +        icon(ui, &env, name, rect.center(), 18.0, if pick == picked || response.hovered() { Color32::WHITE } else { ICON });
-+        if tapped(&response.on_hover_text(tip)) {
++        if response.on_hover_text(tip).clicked() {
 +            out = Some(pick);
 +        }
 +    }
@@ -408,7 +392,7 @@ index 0000000000..907cdbd118
 +        lit(rect);
 +    }
 +    icon(ui, &env, "grid", rect.center(), 18.0, if look.grid || grid.hovered() { Color32::WHITE } else { ICON });
-+    if tapped(&grid.on_hover_text("Grid Overlay")) {
++    if grid.on_hover_text("Grid Overlay").clicked() {
 +        look.grid = !look.grid;
 +    }
 +    out
@@ -435,7 +419,7 @@ index 0000000000..907cdbd118
 +        if on {
 +            ui.painter().rect_filled(Rect::from_min_max(pos2(tab.left(), tab.bottom() - 2.0), tab.max), CornerRadius::ZERO, Color32::WHITE);
 +        }
-+        if tapped(&response) {
++        if response.clicked() {
 +            view.apply(if n == 0 { ViewCommands::FitOnScreen } else { ViewCommands::ActualPixels });
 +        }
 +        x += width;
@@ -458,7 +442,7 @@ index 0000000000..907cdbd118
 +    let name = if look.stacked { "split_horizontal" } else { "split_vertical" };
 +    let compare = press(ui, slot(31.0), ui.id().with("raw-compare"), "Before/After (Q)");
 +    icon(ui, &env, name, slot(31.0).center(), 18.0, if on || compare.hovered() { Color32::WHITE } else { ICON });
-+    if tapped(&compare.on_hover_text("Before/After (Q)")) {
++    if compare.on_hover_text("Before/After (Q)").clicked() {
 +        look.toggle_compare();
 +    }
 +    if on {
@@ -466,7 +450,7 @@ index 0000000000..907cdbd118
 +        let other = if look.stacked { "split_vertical" } else { "split_horizontal" };
 +        icon(ui, &env, other, slot(68.0).center(), 18.0, if turn.hovered() { Color32::WHITE } else { DIM });
 +        ui.painter().vline(bar.right() - 50.0, bar.y_range().shrink(8.0), Stroke::new(1.0, LINE));
-+        if tapped(&turn.on_hover_text(if look.stacked { "Side by Side" } else { "Top and Bottom" })) {
++        if turn.on_hover_text(if look.stacked { "Side by Side" } else { "Top and Bottom" }).clicked() {
 +            look.stacked = !look.stacked;
 +            look.compare = if look.stacked { Compare::Stacked } else { Compare::Beside };
 +        }
@@ -1161,7 +1145,7 @@ index 0000000000..907cdbd118
 +            let c = tag.center();
 +            let house = [vec2(0.0, -5.0), vec2(6.0, 1.0), vec2(6.0, 4.0), vec2(-6.0, 4.0), vec2(-6.0, 1.0)].map(|d| c + d);
 +            painter.add(Shape::convex_polygon(house.to_vec(), Color32::from_rgb(lit(1), lit(2), lit(4)), Stroke::NONE));
-+            if tapped(&press(ui, tag, ui.id().with(("raw-clip", n)), tip).on_hover_text(tip)) {
++            if press(ui, tag, ui.id().with(("raw-clip", n)), tip).on_hover_text(tip).clicked() {
 +                ScopePanel::run_command(state, command);
 +                ui.ctx().request_repaint();
 +            }
