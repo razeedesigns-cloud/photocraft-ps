@@ -146,7 +146,8 @@ hv = ventana('RZ Studio')[0]
 if hv: acomodar(hv)
 listo(16); d.foto('70-propiedades')
 def tocar(x, y):
-    u32.SetCursorPos(int(x), int(y)); time.sleep(4); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(2); u32.mouse_event(4, 0, 0, 0, 0); listo(20)
+    # Un clic corto: apretar mas de 0,8 s no cuenta como clic.
+    u32.SetCursorPos(int(x), int(y)); time.sleep(4); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.05); u32.mouse_event(4, 0, 0, 0, 0); listo(20)
 def adj():
     r = d.pedir('engine.execute', command='layer.setAdjustment', params={'dither': False}); return r
 tocar(1700, 692); d.foto('71-editor')
