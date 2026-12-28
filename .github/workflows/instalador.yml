@@ -91,15 +91,20 @@ jobs:
             [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size)
             $b.Save("$PWD\capturas\$nombre.png")
           }
-          $p = Start-Process "$env:LOCALAPPDATA\Programs\PhotoCraft PS\photocraft.exe" -WindowStyle Maximized -PassThru
-          Start-Sleep 40
+          Add-Type -Namespace U -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int n); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(int f,int x,int y,int d,int e); [DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,int f,int e);'
+          $exe = "$env:LOCALAPPDATA\Programs\PhotoCraft PS\photocraft.exe"
           $w = New-Object -ComObject WScript.Shell
-          "al frente: $($w.AppActivate($p.Id))"
-          Start-Sleep 2; Capturar 1-inicio
-          $w.SendKeys('%'); Start-Sleep 2; Capturar 2-menu
-          $w.SendKeys('{ESC}'); Start-Sleep 1
-          $w.SendKeys('^n'); Start-Sleep 5; Capturar 3-nuevo
-          $w.SendKeys('{ENTER}'); Start-Sleep 8; Capturar 4-documento
+          function Clic($x, $y) { [U.W]::SetCursorPos($x, $y); Start-Sleep 1; [U.W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 80; [U.W]::mouse_event(4,0,0,0,0); Start-Sleep 2 }
+          function Preparar($q) { Start-Sleep 25; $q.Refresh(); [void][U.W]::ShowWindow($q.MainWindowHandle, 3); [void]$w.AppActivate($q.Id); Start-Sleep 3; $w.SendKeys('{ESC}'); Start-Sleep 3 }
+          $p = Start-Process $exe -PassThru
+          Preparar $p; Capturar 1-inicio
+          [U.W]::keybd_event(0x12,0,0,0); Start-Sleep 1; Capturar 2-menu; [U.W]::keybd_event(0x12,0,2,0); Start-Sleep 1; $w.SendKeys('{ESC}'); Start-Sleep 1
+          $w.SendKeys('^n'); Start-Sleep 4; Clic 543 191; Clic 540 320; Capturar 3-nuevo
+          Clic 702 191; Capturar 4-nuevo-mobile
+          Stop-Process -Id $p.Id -Force; Start-Sleep 3
+          $p = Start-Process $exe -ArgumentList "`"$PWD\iconos\barra-256.png`"" -PassThru
+          Preparar $p; Capturar 5-abierto
+          Clic 19 45; Capturar 6-recientes
           "sigue abierto: $(-not $p.HasExited)"
           Stop-Process -Name photocraft -Force -ErrorAction SilentlyContinue
           Get-Content "$env:APPDATA\Photocraft\logs\photocraft.log" -Tail 40
