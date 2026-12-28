@@ -1,3 +1,434 @@
+diff --git a/crates/ui-egui/src/app/framework.rs b/crates/ui-egui/src/app/framework.rs
+index d5508dd..d4f9cfa 100644
+--- a/crates/ui-egui/src/app/framework.rs
++++ b/crates/ui-egui/src/app/framework.rs
+@@ -306,6 +306,8 @@ fn base_root() -> RootEnv {
+     root.values.set(craft::ui::contract::MoveBandCursor::Arrow);
+     // File > New's preset cards: line-art sheets on flat cards, a clipboard on the Clipboard card (#18413).
+     root.values.set(craft::ui::patterns::form_dialogs::PresetCardLook::Glyph);
++    // The buttons at the foot of a dialog have round ends, the accepting one blue.
++    root.values.set(craft::ui::sections::DialogButtonLook::Pill);
+     // On Windows tool pointers come as a 1x bitmap below 150 % display scaling and a 2x one from 150 %; brush tips keep
+     // the canvas scale (#19624).
+     root.values.set(craft::ui::runtime::cursor::WindowsToolCursorScale::OneOrTwo);
+diff --git a/crates/ui-egui/src/app/sizes.json b/crates/ui-egui/src/app/sizes.json
+index afa5f5a..232b726 100644
+--- a/crates/ui-egui/src/app/sizes.json
++++ b/crates/ui-egui/src/app/sizes.json
+@@ -1 +1 @@
+-{ "all": { "size.dock.column": 290 }, "compact": { "space.pad.dialog": 16, "typography.label.size": 12, "typography.mono.size": 12 }, "comfortable": { "space.pad.dialog": 24 } }
++{ "all": { "size.dock.column": 290 }, "compact": { "size.bar.title": 28, "space.pad.dialog": 16, "typography.label.size": 12, "typography.mono.size": 12 }, "comfortable": { "space.pad.dialog": 24 } }
+diff --git a/crates/ui-egui/src/canvas.rs b/crates/ui-egui/src/canvas.rs
+index 933fdca..b19e537 100644
+--- a/crates/ui-egui/src/canvas.rs
++++ b/crates/ui-egui/src/canvas.rs
+@@ -55,6 +55,7 @@ mod pasteboard_menu_separator_tests;
+ mod pasteboard_menu_tools_tests;
+ pub mod patch_preview;
+ pub mod quick_pick;
++mod ps_home;
+ mod raster_source;
+ pub(crate) mod rectangle_classifier;
+ pub mod rulers;
+diff --git a/crates/ui-egui/src/canvas/ps_home.rs b/crates/ui-egui/src/canvas/ps_home.rs
+new file mode 100644
+index 0000000..adea484
+--- /dev/null
++++ b/crates/ui-egui/src/canvas/ps_home.rs
+@@ -0,0 +1,217 @@
++//! The Home page in the arrangement of the reference application: a header with the app's mark and search, a rail with
++//! New file, Open and Home, and a wide drop zone under a centred greeting. Sizes are those of the reference at 100 %.
++
++use egui::{
++    Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, WidgetInfo, pos2,
++    vec2,
++};
++
++/// What was clicked on the page this pass.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum HomeClick {
++    New,
++    Open,
++    Search,
++    /// The mark in the header: back to the open documents.
++    Mark,
++}
++
++const HEADER: Color32 = Color32::from_rgb(0x32, 0x32, 0x32);
++const HEADER_LINE: Color32 = Color32::from_rgb(0x10, 0x10, 0x10);
++const PAGE: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
++const ROW: Color32 = Color32::from_rgb(0x2d, 0x2d, 0x2d);
++const ROW_HOVER: Color32 = Color32::from_rgb(0x36, 0x36, 0x36);
++const DIVIDER: Color32 = Color32::from_rgb(0x39, 0x39, 0x39);
++const DROP: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
++const DROP_HOVER: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2a);
++const DASHES: Color32 = Color32::from_rgb(0xc8, 0xc8, 0xc8);
++const LINES: Color32 = Color32::from_rgb(0xb3, 0xb3, 0xb3);
++const TEXT: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
++const BLUE: Color32 = Color32::from_rgb(0x14, 0x73, 0xe6);
++const BLUE_HOVER: Color32 = Color32::from_rgb(0x0d, 0x66, 0xd0);
++const LINK: Color32 = Color32::from_rgb(0x4b, 0x9c, 0xf5);
++
++const HEADER_HEIGHT: f32 = 65.0;
++const MARGIN: f32 = 21.0;
++const RAIL_WIDTH: f32 = 200.0;
++const MARK: f32 = 36.0;
++/// The drop zone's height, and the part of the room beside the rail it is wide.
++const DROP_HEIGHT: f32 = 320.0;
++const DROP_SHARE: f32 = 0.62;
++const DROP_LEAST_WIDTH: f32 = 960.0;
++/// The least height of the drop zone that shows its picture.
++const PICTURE_LEAST: f32 = 230.0;
++
++/// Paints the page in `page`. `recent` keeps room under the drop zone for the recent files, whose rect is returned.
++pub(super) fn show(ui: &mut egui::Ui, page: Rect, recent: bool) -> (Option<HomeClick>, Option<Rect>) {
++    let mut click = None;
++    let painter = ui.painter().clone();
++    painter.rect_filled(page, CornerRadius::ZERO, PAGE);
++    header(ui, &painter, page, &mut click);
++    rail(ui, &painter, page, &mut click);
++
++    let beside = Rect::from_min_max(pos2(page.left() + MARGIN + RAIL_WIDTH + 20.0, page.top()), page.max);
++    let width = (beside.width() * DROP_SHARE).max(DROP_LEAST_WIDTH).min(beside.width() - 2.0 * MARGIN).max(0.0);
++    let centre = beside.center().x;
++    let title = pos2(centre, page.top() + 150.0);
++    painter.text(title, Align2::CENTER_CENTER, tl!("Welcome to PhotoCraft"), FontId::new(26.0, FontFamily::Proportional), TEXT);
++    let top = page.top() + 190.0;
++    let room = (page.bottom() - top - MARGIN).max(0.0);
++    // With recent files a short window gives them at least half of the room.
++    let height = if recent { DROP_HEIGHT.min((room * 0.5).max(110.0)) } else { DROP_HEIGHT.min(room.max(110.0)) };
++    let zone = Rect::from_min_size(pos2((centre - width / 2.0).round(), top), vec2(width.round(), height.round()));
++    if drop_zone(ui, &painter, zone) {
++        click = Some(HomeClick::Open);
++    }
++    let below = recent.then(|| Rect::from_min_max(pos2(zone.left(), zone.bottom() + 24.0), pos2(zone.right(), page.bottom() - MARGIN)));
++    (click, below.filter(|rect| rect.height() > 60.0))
++}
++
++/// The strong face of the interface, or its regular face where the app installed no strong one.
++fn strong(ui: &egui::Ui, size: f32) -> FontId {
++    let family = FontFamily::Name(craft::ui::fonts::SEMIBOLD.into());
++    let installed = ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family));
++    FontId::new(size, if installed { family } else { FontFamily::Proportional })
++}
++
++fn button(ui: &egui::Ui, rect: Rect, id: &'static str, label: &str) -> Response {
++    let response = ui.interact(rect, ui.id().with(("ps-home", id)), Sense::click());
++    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
++    if response.has_focus() {
++        ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(4), Stroke::new(1.0, LINK), StrokeKind::Outside);
++    }
++    response
++}
++
++fn header(ui: &mut egui::Ui, painter: &Painter, page: Rect, click: &mut Option<HomeClick>) {
++    use craft::ui::contract::Show as _;
++    let bar = Rect::from_min_size(page.min, vec2(page.width(), HEADER_HEIGHT));
++    painter.rect_filled(bar, CornerRadius::ZERO, HEADER);
++    painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width(), 1.0)), CornerRadius::ZERO, HEADER_LINE);
++    let mark = Rect::from_min_size(pos2(bar.left() + MARGIN, (bar.center().y - MARK / 2.0).round()), vec2(MARK, MARK));
++    let _ = crate::panels::brand::home_mark().show_at(ui, mark);
++    if button(ui, mark, "mark", tl!("Home")).clicked() {
++        *click = Some(HomeClick::Mark);
++    }
++
++    let centre = pos2(bar.right() - 32.0, bar.center().y);
++    let search = button(ui, Rect::from_center_size(centre, vec2(32.0, 32.0)), "search", tl!("Search"));
++    let ink = if search.hovered() { Color32::WHITE } else { DASHES };
++    let lens = centre - vec2(2.0, 2.0);
++    painter.circle_stroke(lens, 7.5, Stroke::new(1.8, ink));
++    painter.line_segment([lens + vec2(5.6, 5.6), lens + vec2(11.6, 11.6)], Stroke::new(2.0, ink));
++    if search.on_hover_text(tl!("Search")).clicked() {
++        *click = Some(HomeClick::Search);
++    }
++}
++
++fn rail(ui: &mut egui::Ui, painter: &Painter, page: Rect, click: &mut Option<HomeClick>) {
++    let (left, top) = (page.left() + MARGIN, page.top());
++    let font = strong(ui, 13.0);
++
++    let label = tl!("New file");
++    let text = painter.layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE);
++    let pill = Rect::from_min_size(pos2(left, top + 102.0), vec2((text.size().x + 32.0).round(), 32.0));
++    let new = button(ui, pill, "new", label);
++    painter.rect_filled(pill, CornerRadius::same(16), if new.hovered() { BLUE_HOVER } else { BLUE });
++    painter.galley(pill.center() - text.size() / 2.0, text, Color32::WHITE);
++    if new.clicked() {
++        *click = Some(HomeClick::New);
++    }
++
++    let label = tl!("Open");
++    let text = painter.layout_no_wrap(label.to_owned(), font, TEXT);
++    let pill = Rect::from_min_size(pos2(left + 2.0, top + 142.0), vec2((text.size().x + 34.0).round(), 32.0));
++    let open = button(ui, pill, "open", label);
++    if open.hovered() {
++        painter.rect_filled(pill, CornerRadius::same(16), ROW_HOVER);
++    }
++    painter.galley(pill.center() - text.size() / 2.0, text, TEXT);
++    if open.clicked() {
++        *click = Some(HomeClick::Open);
++    }
++
++    painter.rect_filled(Rect::from_min_size(pos2(left, top + 189.0), vec2(RAIL_WIDTH, 1.0)), CornerRadius::ZERO, DIVIDER);
++
++    // The page shown: a row that is lit and does nothing.
++    let row = Rect::from_min_size(pos2(left, top + 209.0), vec2(RAIL_WIDTH, 32.0));
++    painter.rect_filled(row, CornerRadius::same(3), ROW);
++    house(painter, pos2(row.left() + 21.0, row.center().y));
++    let at = pos2(row.left() + 41.0, row.center().y);
++    painter.text(at, Align2::LEFT_CENTER, tl!("Home"), FontId::new(13.0, FontFamily::Proportional), TEXT);
++}
++
++/// A filled house, 17 points wide.
++fn house(painter: &Painter, centre: Pos2) {
++    let at = |x: f32, y: f32| centre + vec2(x, y);
++    painter.add(Shape::convex_polygon(vec![at(0.0, -8.0), at(9.0, 0.5), at(-9.0, 0.5)], Color32::WHITE, Stroke::NONE));
++    for (from, to) in [((-6.0, 0.0), (-1.8, 8.0)), ((1.8, 0.0), (6.0, 8.0)), ((-2.0, 0.0), (2.0, 2.6))] {
++        painter.rect_filled(Rect::from_min_max(at(from.0, from.1), at(to.0, to.1)), CornerRadius::ZERO, Color32::WHITE);
++    }
++}
++
++/// The dashed zone that says where to drop a file; a click anywhere on it opens one. Returns whether it was clicked.
++fn drop_zone(ui: &mut egui::Ui, painter: &Painter, zone: Rect) -> bool {
++    let response = button(ui, zone, "drop", tl!("Drag and drop a file"));
++    let dragging = ui.ctx().input(|input| !input.raw.hovered_files.is_empty());
++    let lit = response.hovered() || dragging;
++    painter.rect_filled(zone, CornerRadius::same(6), if lit { DROP_HOVER } else { DROP });
++    let edge = Stroke::new(1.0, if dragging { LINK } else { DASHES });
++    painter.extend(Shape::dashed_line(&rounded(zone.shrink(0.5), 6.0), edge, 3.0, 2.0));
++
++    let pictured = zone.height() >= PICTURE_LEAST;
++    let middle = zone.center() + vec2(0.0, if pictured { 0.0 } else { -70.0 });
++    if pictured {
++        picture(painter, middle + vec2(0.0, -26.0));
++    }
++    painter.text(middle + vec2(0.0, 58.0), Align2::CENTER_CENTER, tl!("Drag and drop a file"), strong(ui, 18.0), TEXT);
++
++    let font = FontId::new(13.0, FontFamily::Proportional);
++    let part = |text: &str, color: Color32| painter.layout_no_wrap(text.to_owned(), font.clone(), color);
++    let parts = [(part(tl!("Or "), TEXT), TEXT), (part(tl!("select one"), LINK), LINK), (part(tl!(" from your computer to get started."), TEXT), TEXT)];
++    let width: f32 = parts.iter().map(|(galley, _)| galley.size().x).sum();
++    let mut x = (middle.x - width / 2.0).round();
++    let y = middle.y + 82.0;
++    for (galley, color) in parts {
++        let size = galley.size();
++        painter.galley(pos2(x, (y - size.y / 2.0).round()), galley, color);
++        x += size.x;
++    }
++    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
++}
++
++/// The outline of `rect` with corners of `radius`, closed.
++fn rounded(rect: Rect, radius: f32) -> Vec<Pos2> {
++    const STEPS: u8 = 6;
++    let inner = rect.shrink(radius);
++    let corners = [(inner.right_top(), -90.0_f32), (inner.right_bottom(), 0.0), (inner.left_bottom(), 90.0), (inner.left_top(), 180.0)];
++    let mut points = Vec::new();
++    for (centre, from) in corners {
++        for step in 0..=STEPS {
++            let angle = (from + 90.0 * f32::from(step) / f32::from(STEPS)).to_radians();
++            points.push(centre + vec2(angle.cos(), angle.sin()) * radius);
++        }
++    }
++    if let Some(first) = points.first().copied() {
++        points.push(first);
++    }
++    points
++}
++
++/// A pile of pictures and an arrow into the page, in line art, about 100 points a side.
++fn picture(painter: &Painter, centre: Pos2) {
++    let line = Stroke::new(2.0, LINES);
++    let at = |x: f32, y: f32| centre + vec2(x, y);
++    // Two pictures behind, seen by their top edges.
++    for (half, y) in [(32.0, -48.0), (41.0, -40.0)] {
++        painter.line(vec![at(-half, y + 4.0), at(-half, y), at(half, y), at(half, y + 4.0)], line);
++    }
++    // The front picture, its lower edge open for the arrow.
++    painter.line(vec![at(-9.0, 32.0), at(-50.0, 32.0), at(-50.0, -31.0), at(50.0, -31.0), at(50.0, 32.0), at(9.0, 32.0)], line);
++    painter.circle_stroke(at(-29.0, -13.0), 8.0, line);
++    painter.line(vec![at(-44.0, 31.0), at(-22.0, 9.0), at(-10.0, 21.0)], line);
++    painter.line(vec![at(-14.0, 17.0), at(16.0, -13.0), at(46.0, 17.0)], line);
++    // The arrow.
++    painter.line_segment([at(0.0, 22.0), at(0.0, 53.0)], line);
++    painter.line(vec![at(-11.0, 42.0), at(0.0, 53.0), at(11.0, 42.0)], line);
++}
+diff --git a/crates/ui-egui/src/canvas/start_screen.rs b/crates/ui-egui/src/canvas/start_screen.rs
+index 3fbf497..a57e52d 100644
+--- a/crates/ui-egui/src/canvas/start_screen.rs
++++ b/crates/ui-egui/src/canvas/start_screen.rs
+@@ -1,13 +1,12 @@
+ //! The Home screen: the framework start page with PhotoCraft's recent files, links and drop hint, and the Home rule
+ //! the options bar's button, the rail's Home link and `window.home` share.
+ 
+-use craft::behavior::IconId;
+ use craft::ui::contract::Bind;
+-use craft::ui::runtime::env::Label;
+ use craft::ui::runtime::overlay::{self, OpenFilter};
+-use craft::ui::shell::{StartAction, StartLink, StartScreen};
++use craft::ui::shell::{StartAction, StartScreen};
+ 
+ use super::PhotocraftApp;
++use super::ps_home::HomeClick;
+ 
+ /// Recent files listed on the Home screen.
+ const HOME_RECENT: usize = 11;
+@@ -25,20 +24,36 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+     let thumbs = crate::home_recent_ui::thumbnails(&ctx);
+     // The source reads the app, so the page binds copies of the view and the sort and they are written back after.
+     let (mut view, mut sort) = (app.ui.chrome.home_recent_view, app.ui.chrome.home_recent_sort);
+-    let links = links();
+-    let footer = footer_links();
+-    let actions = {
++    let page = ui.max_rect();
++    let (click, room) = super::ps_home::show(ui, page, !recent.is_empty());
++    let mut actions = Vec::new();
++    if let Some(room) = room {
+         let source = crate::home_recent_ui::source(app, &ctx);
+-        StartScreen::new(Bind::bound(&mut view), Bind::bound(&mut sort), &recent)
+-            .thumbnails(&thumbs, &source)
+-            .links(&links[..])
+-            .home_layout(Label::from(crate::native_menu::APP_NAME), &footer[..])
+-            .max_recent(HOME_RECENT)
+-            .card_zoom(HOME_CARD_ZOOM)
+-            .drop_hint(Label::from(tl!("Drop an image or PSD anywhere to open it.")))
+-            .show(ui)
+-            .actions
+-    };
++        // The recent files alone: New, Open and the links are the page's own.
++        let shown = ui.scope_builder(egui::UiBuilder::new().id_salt("home-recent").max_rect(room), |ui| {
++            StartScreen::new(Bind::bound(&mut view), Bind::bound(&mut sort), &recent)
++                .thumbnails(&thumbs, &source)
++                .offers_new(false)
++                .offers_open(false)
++                .max_recent(HOME_RECENT)
++                .card_zoom(HOME_CARD_ZOOM)
++                .show(ui)
++                .actions
++        });
++        actions = shown.inner;
++    }
++    match click {
++        Some(HomeClick::New) => actions.push(StartAction::New),
++        Some(HomeClick::Open) => actions.push(StartAction::Open),
++        Some(HomeClick::Search) => {
++            if let Err(error) = crate::menus::invoke(app, &ctx, "edit.search", serde_json::json!({})) {
++                app.ui.status = error;
++                app.ui.status_error = true;
++            }
++        }
++        Some(HomeClick::Mark) if !app.session.documents().is_empty() => toggle_home(app),
++        Some(HomeClick::Mark) | None => {}
++    }
+     app.ui.chrome.home_recent_view = view;
+     app.ui.chrome.home_recent_sort = sort;
+     for action in actions {
+@@ -76,25 +91,6 @@ fn reveal(app: &mut PhotocraftApp, path: &std::path::Path) {
+     let _ = (app, path);
+ }
+ 
+-/// The navigation of the Home rail: Home (the page shown, so selected), which leaves Home for the open documents, then
+-/// Learn.
+-fn links() -> [StartLink; 2] {
+-    [
+-        StartLink::command(tl!("Home"), Some(IconId::new("home")), "window.home").selected(true),
+-        StartLink::url(tl!("Learn"), Some(IconId::new("sparkles")), crate::links::TUTORIALS),
+-    ]
+-}
+-
+-/// The community pages, at the bottom of the Home rail.
+-fn footer_links() -> [StartLink; 3] {
+-    [
+-        StartLink::url(tl!("Website"), Some(IconId::new("link")), crate::links::APP_PAGE),
+-        // A speech bubble and a chain link, as the rail showed before the framework move (#15449).
+-        StartLink::url(tl!("Discord"), Some(IconId::new("note")), crate::links::DISCORD),
+-        StartLink::url(tl!("GitHub"), Some(IconId::new("link_layers")), crate::links::GITHUB),
+-    ]
+-}
+-
+ /// Shows Home over the open documents, or leaves it for them: the rule of the options bar's Home button, the Home
+ /// rail's Home link and `window.home`. With no document open it reveals Home over the empty workspace; the selected
+ /// Home rail link stays on Home.
+diff --git a/crates/ui-egui/src/dialogs/new_doc_ui.rs b/crates/ui-egui/src/dialogs/new_doc_ui.rs
+index ec66502..7ad76c7 100644
+--- a/crates/ui-egui/src/dialogs/new_doc_ui.rs
++++ b/crates/ui-egui/src/dialogs/new_doc_ui.rs
+@@ -23,7 +23,7 @@ use crate::PhotocraftApp;
+ pub(crate) const LAST_CREATED: SaveKey = SaveKey::new("photocraft.file.new");
+ 
+ /// The SAVED-tier key of the dialog's place and size.
+-const WINDOW: SaveKey = SaveKey::new("photocraft.file.new.window");
++const WINDOW: SaveKey = SaveKey::new("photocraft.file.new.window.ps");
+ 
+ /// The Color Profile entry Don't Color Manage (#14032): the `profile` that makes `file.new` create an untagged document.
+ const UNMANAGED: &str = "none";
+@@ -59,6 +59,7 @@ pub(crate) fn open(app: &mut PhotocraftApp) -> DialogId {
+             .app_name("PhotoCraft")
+             // Saved is the second tab, and Create (Enter too) is greyed while it holds no presets (#14037).
+             .saved_after_recent(true)
++            .recent_items(true)
+             .grey_create_on_empty_saved(true)
+             .remember(WINDOW);
+         if let Some(size) = clipboard {
+diff --git a/crates/ui-egui/src/panels/brand.rs b/crates/ui-egui/src/panels/brand.rs
+index 0686a1e..278f805 100644
+--- a/crates/ui-egui/src/panels/brand.rs
++++ b/crates/ui-egui/src/panels/brand.rs
+@@ -7,15 +7,26 @@ use craft::ui::display::Picture;
+ use egui::Color32;
+ use photocraft_codecs::{ChannelLayout, SampleType};
+ 
+-/// 128 px: sharp at 20 pt on a 3× display.
+-const ICON_PNG: &[u8] = include_bytes!("../../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.photocraft.png");
++/// 32 px for 16 pt: the picture is drawn with no smaller copies, so a large one would lose its thin lines.
++const ICON_PNG: &[u8] = include_bytes!("../../../../assets/app-icon/marca-32.png");
++
++/// The larger mark in the Home page's header: 72 px for 36 pt.
++const HOME_PNG: &[u8] = include_bytes!("../../../../assets/app-icon/marca-72.png");
+ 
+ /// The key the picture store keeps the decoded icon under.
+ const KEY: u64 = 0x7068_6f74_6f63_7266;
+ 
+ /// The icon's pixels (one transparent pixel if it couldn't be decoded, which a test rules out).
+ fn decode() -> egui::ColorImage {
+-    let rgba = photocraft_codecs::decode(ICON_PNG).ok().map(|img| img.convert(ChannelLayout::Rgba, SampleType::U8));
++    decode_png(ICON_PNG)
++}
++
++fn decode_home() -> egui::ColorImage {
++    decode_png(HOME_PNG)
++}
++
++fn decode_png(png: &[u8]) -> egui::ColorImage {
++    let rgba = photocraft_codecs::decode(png).ok().map(|img| img.convert(ChannelLayout::Rgba, SampleType::U8));
+     match rgba {
+         Some(img) if img.data().len() == img.width() as usize * img.height() as usize * 4 => {
+             egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.data())
+@@ -29,16 +40,21 @@ pub(crate) fn mark() -> Picture<'static> {
+     Picture::new("", KEY, &decode)
+ }
+ 
++/// The mark of the Home page's header.
++pub(crate) fn home_mark() -> Picture<'static> {
++    Picture::new("", KEY ^ 1, &decode_home)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
+     #[test]
+-    fn the_icon_decodes_to_a_rounded_128_px_tile() {
++    fn the_icon_decodes_to_a_rounded_tile() {
+         let img = decode();
+-        assert_eq!(img.size, [128, 128]);
++        assert_eq!(img.size, [32, 32]);
+         // Rounded corners: the corner pixel is transparent, the centre opaque.
+         assert_eq!(img.pixels[0].a(), 0);
+-        assert_eq!(img.pixels[64 * 128 + 64].a(), 255);
++        assert_eq!(img.pixels[16 * 32 + 16].a(), 255);
+     }
+ }
 diff --git a/crates/ui-egui/src/panels/panel_docking.rs b/crates/ui-egui/src/panels/panel_docking.rs
 index dd0e14d..235d893 100644
 --- a/crates/ui-egui/src/panels/panel_docking.rs
@@ -81,25 +512,44 @@ index c7d24ba..c932967 100644
      let _ = app.run(&format!("layer.newAdjustmentLayer.{}", kind.key()), json!({}));
  }
 diff --git a/crates/ui-egui/src/panels/title_bar.rs b/crates/ui-egui/src/panels/title_bar.rs
-index e72d0cb..2f7786e 100644
+index e72d0cb..652f925 100644
 --- a/crates/ui-egui/src/panels/title_bar.rs
 +++ b/crates/ui-egui/src/panels/title_bar.rs
 @@ -1,5 +1,6 @@
- use craft::ui::contract::Show as _;
- use craft::ui::shell::{Title, TitleBar};
+-use craft::ui::contract::Show as _;
+-use craft::ui::shell::{Title, TitleBar};
++use craft::ui::contract::{Show as _, ShowContainer as _};
++use craft::ui::shell::TitleBar;
 +use craft::ui::style::SurfaceKind;
  
  use super::{PhotocraftApp, brand};
  
-@@ -12,7 +13,7 @@ use super::{PhotocraftApp, brand};
+@@ -11,19 +12,17 @@ use super::{PhotocraftApp, brand};
+ /// The framework `TitleBar` follows the window's frame: with the app's own frame (Windows and Linux) it is also the
  /// window's title bar and the caption buttons take its ends; with the system's frame it shows the content and no title.
  pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-     let title = title_text(app);
+-    let title = title_text(app);
 -    let out = TitleBar::new().show_titled(
-+    let out = TitleBar::new().surface(SurfaceKind::Background).show_titled(
-         ui,
-         Title::new(title),
-         |ui, _| {
+-        ui,
+-        Title::new(title),
+-        |ui, _| {
++    // No title in the bar, as in the reference application: the tabs name the documents.
++    let out = TitleBar::new()
++        .surface(SurfaceKind::Brand)
++        .show(ui, |ui, _| {
+             brand::mark().show(ui);
+             // With the macOS menu bar the menus are at the top of the screen instead.
+             if app.services.native_menu.is_none() {
+                 crate::menus::menu_bar(app, ui);
+             }
+-        },
+-        |_, _| {},
+-    );
++        })
++        .output;
+     // The bar never closes the window: File › Exit asks about unsaved work first.
+     if out.close_requested {
+         let _ = crate::menus::invoke(app, ui.ctx(), "file.exit", serde_json::json!({}));
 diff --git a/crates/ui-egui/src/panels/toolbar.rs b/crates/ui-egui/src/panels/toolbar.rs
 index d3d4fcb..003ccf1 100644
 --- a/crates/ui-egui/src/panels/toolbar.rs

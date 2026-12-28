@@ -82,12 +82,34 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          $p = Start-Process "$env:LOCALAPPDATA\Programs\PhotoCraft PS\photocraft.exe" -PassThru
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolucion: $_" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item capturas -ItemType Directory -Force | Out-Null
+          function Capturar($nombre) {
+            $r = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+            [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size)
+            $b.Save("$PWD\capturas\$nombre.png")
+          }
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\PhotoCraft PS\photocraft.exe" -WindowStyle Maximized -PassThru
           Start-Sleep 40
+          $w = New-Object -ComObject WScript.Shell
+          "al frente: $($w.AppActivate($p.Id))"
+          Start-Sleep 2; Capturar 1-inicio
+          $w.SendKeys('%'); Start-Sleep 2; Capturar 2-menu
+          $w.SendKeys('{ESC}'); Start-Sleep 1
+          $w.SendKeys('^n'); Start-Sleep 5; Capturar 3-nuevo
+          $w.SendKeys('{ENTER}'); Start-Sleep 8; Capturar 4-documento
           "sigue abierto: $(-not $p.HasExited)"
           Stop-Process -Name photocraft -Force -ErrorAction SilentlyContinue
           Get-Content "$env:APPDATA\Photocraft\logs\photocraft.log" -Tail 40
           Select-String -Path "$env:APPDATA\Photocraft\config.toml" -Pattern '^(uiScale|density|darkTheme|columns|mode) '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas
+          path: capturas
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: Instalador-PhotoCraft-PS
