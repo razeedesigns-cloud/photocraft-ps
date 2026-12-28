@@ -13,10 +13,10 @@ index db5f1c8ee3..0e24416e12 100644
              ring_max: tokens.size.control.md,
 diff --git a/crates/imaging/src/ui/raw_develop/camera.rs b/crates/imaging/src/ui/raw_develop/camera.rs
 new file mode 100644
-index 0000000000..db9a2ba0a0
+index 0000000000..ab6aeddf79
 --- /dev/null
 +++ b/crates/imaging/src/ui/raw_develop/camera.rs
-@@ -0,0 +1,1199 @@
+@@ -0,0 +1,1230 @@
 +//! The arrangement of the RAW Develop window after the reference application's raw filter: a title bar with the file's
 +//! name, the picture on a dark ground with a zoom bar under it, the histogram over the Edit column, and a strip of tools
 +//! at the end edge. The sizes are the reference's at 100 %.
@@ -118,7 +118,24 @@ index 0000000000..db9a2ba0a0
 +    }
 +}
 +
++/// The sections of the column.
++const SECTIONS: [&str; 8] = ["light", "color", "effects", "curve", "mixer", "grading", "detail", "calibration"];
++/// The rows with further rows under them.
++const GROUPS: [&str; 5] = ["vignette_amount", "grain_amount", "sharpen_amount", "noise_luminance", "noise_color"];
++
 +impl Look {
++    /// The open sections and rows, as automation reads them.
++    pub(super) fn open_names(&self) -> Vec<&'static str> {
++        SECTIONS.into_iter().filter(|key| !self.closed.contains(key)).chain(self.expanded.iter().copied()).collect()
++    }
++
++    /// Opens the sections and rows of `names` and closes the others.
++    pub(super) fn open_only(&mut self, names: &[String]) {
++        let named = |key: &&'static str| names.iter().any(|name| name == key);
++        self.closed = SECTIONS.into_iter().filter(|key| !named(key)).collect();
++        self.expanded = GROUPS.into_iter().filter(named).collect();
++    }
++
 +    /// Before/After on or off.
 +    pub(super) fn toggle_compare(&mut self) {
 +        self.compare = match (self.compare, self.stacked) {
@@ -218,6 +235,20 @@ index 0000000000..db9a2ba0a0
 +    response
 +}
 +
++/// Whether `response` was clicked, once a frame: a frame that lays itself out again shows the same click to each of its
++/// passes, and a toggle taken twice would do nothing.
++fn tapped(response: &Response) -> bool {
++    if !response.clicked() {
++        return false;
++    }
++    let (key, frame) = (response.id.with("raw-tapped"), response.ctx.cumulative_frame_nr());
++    response.ctx.data_mut(|data| {
++        let taken = data.get_temp::<u64>(key) == Some(frame);
++        data.insert_temp(key, frame);
++        !taken
++    })
++}
++
 +/// A small framed button; `None` when it is not available.
 +fn boxed(ui: &Ui, rect: Rect, id: Id, label: &str, on: Option<bool>) -> bool {
 +    let painter = ui.painter();
@@ -238,7 +269,7 @@ index 0000000000..db9a2ba0a0
 +    painter.rect_filled(rect, CornerRadius::same(2), fill);
 +    painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, BOX_EDGE), StrokeKind::Inside);
 +    painter.text(rect.center(), Align2::CENTER_CENTER, label, plain(11.0), TEXT);
-+    response.clicked()
++    tapped(&response)
 +}
 +
 +/// The tooltip of what the reference has and this program does not.
@@ -265,7 +296,7 @@ index 0000000000..db9a2ba0a0
 +    let label = if images { "Save Images…" } else { words.save_settings.as_str() };
 +    let save = press(ui, slot(87.0), ui.id().with("raw-save"), label);
 +    icon(ui, &env, "import", at(87.0), 18.0, if save.hovered() { Color32::WHITE } else { ICON });
-+    if save.on_hover_text(label).clicked() {
++    if tapped(&save.on_hover_text(label)) {
 +        asked = Some(Title::Save);
 +    }
 +    let gear = IconButton::new(IconId::new("settings"))
@@ -286,7 +317,7 @@ index 0000000000..db9a2ba0a0
 +    ui.painter().vline(at(33.0).x, bar.y_range().shrink(4.0), Stroke::new(1.0, LINE));
 +    let full = press(ui, slot(12.0), ui.id().with("raw-full"), "Full Size");
 +    icon(ui, &env, "maximize_2", at(12.0), 16.0, if full.hovered() { Color32::WHITE } else { ICON });
-+    if full.on_hover_text("Full Size").clicked() {
++    if tapped(&full.on_hover_text("Full Size")) {
 +        let maximized = ui.ctx().input(|input| input.viewport().maximized.unwrap_or(false));
 +        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
 +    }
@@ -342,7 +373,7 @@ index 0000000000..db9a2ba0a0
 +            lit(rect);
 +        }
 +        icon(ui, &env, name, rect.center(), 18.0, if pick == picked || response.hovered() { Color32::WHITE } else { ICON });
-+        if response.on_hover_text(tip).clicked() {
++        if tapped(&response.on_hover_text(tip)) {
 +            out = Some(pick);
 +        }
 +    }
@@ -353,7 +384,7 @@ index 0000000000..db9a2ba0a0
 +        lit(rect);
 +    }
 +    icon(ui, &env, "grid", rect.center(), 18.0, if look.grid || grid.hovered() { Color32::WHITE } else { ICON });
-+    if grid.on_hover_text("Grid Overlay").clicked() {
++    if tapped(&grid.on_hover_text("Grid Overlay")) {
 +        look.grid = !look.grid;
 +    }
 +    out
@@ -380,7 +411,7 @@ index 0000000000..db9a2ba0a0
 +        if on {
 +            ui.painter().rect_filled(Rect::from_min_max(pos2(tab.left(), tab.bottom() - 2.0), tab.max), CornerRadius::ZERO, Color32::WHITE);
 +        }
-+        if response.clicked() {
++        if tapped(&response) {
 +            view.apply(if n == 0 { ViewCommands::FitOnScreen } else { ViewCommands::ActualPixels });
 +        }
 +        x += width;
@@ -403,7 +434,7 @@ index 0000000000..db9a2ba0a0
 +    let name = if look.stacked { "split_horizontal" } else { "split_vertical" };
 +    let compare = press(ui, slot(31.0), ui.id().with("raw-compare"), "Before/After (Q)");
 +    icon(ui, &env, name, slot(31.0).center(), 18.0, if on || compare.hovered() { Color32::WHITE } else { ICON });
-+    if compare.on_hover_text("Before/After (Q)").clicked() {
++    if tapped(&compare.on_hover_text("Before/After (Q)")) {
 +        look.toggle_compare();
 +    }
 +    if on {
@@ -411,7 +442,7 @@ index 0000000000..db9a2ba0a0
 +        let other = if look.stacked { "split_vertical" } else { "split_horizontal" };
 +        icon(ui, &env, other, slot(68.0).center(), 18.0, if turn.hovered() { Color32::WHITE } else { DIM });
 +        ui.painter().vline(bar.right() - 50.0, bar.y_range().shrink(8.0), Stroke::new(1.0, LINE));
-+        if turn.on_hover_text(if look.stacked { "Side by Side" } else { "Top and Bottom" }).clicked() {
++        if tapped(&turn.on_hover_text(if look.stacked { "Side by Side" } else { "Top and Bottom" })) {
 +            look.stacked = !look.stacked;
 +            look.compare = if look.stacked { Compare::Stacked } else { Compare::Beside };
 +        }
@@ -620,7 +651,7 @@ index 0000000000..db9a2ba0a0
 +        let eye = Rect::from_center_size(pos2(self.left + 236.0, bar.center().y), vec2(24.0, 24.0));
 +        let id = self.ui.id().with(("raw-section", key));
 +        let response = press(self.ui, Rect::from_min_max(bar.min, pos2(eye.left(), bar.bottom())), id, label);
-+        if response.clicked() && !self.look.closed.remove(key) {
++        if tapped(&response) && !self.look.closed.remove(key) {
 +            self.look.closed.insert(key);
 +        }
 +        let open = !self.look.closed.contains(key);
@@ -694,7 +725,7 @@ index 0000000000..db9a2ba0a0
 +                vec![c + vec2(4.0, -5.5), c + vec2(4.0, 5.5), c + vec2(-6.0, 0.0)]
 +            };
 +            self.ui.painter().add(Shape::convex_polygon(mark, Color32::from_rgb(0xd0, 0xd0, 0xd0), Stroke::NONE));
-+            if press(self.ui, Rect::from_center_size(c, vec2(18.0, 18.0)), row.key.with("more"), "More").clicked() {
++            if tapped(&press(self.ui, Rect::from_center_size(c, vec2(18.0, 18.0)), row.key.with("more"), "More")) {
 +                if open {
 +                    self.look.expanded.remove(key);
 +                } else {
@@ -1106,7 +1137,7 @@ index 0000000000..db9a2ba0a0
 +            let c = tag.center();
 +            let house = [vec2(0.0, -5.0), vec2(6.0, 1.0), vec2(6.0, 4.0), vec2(-6.0, 4.0), vec2(-6.0, 1.0)].map(|d| c + d);
 +            painter.add(Shape::convex_polygon(house.to_vec(), Color32::from_rgb(lit(1), lit(2), lit(4)), Stroke::NONE));
-+            if press(ui, tag, ui.id().with(("raw-clip", n)), tip).on_hover_text(tip).clicked() {
++            if tapped(&press(ui, tag, ui.id().with(("raw-clip", n)), tip).on_hover_text(tip)) {
 +                ScopePanel::run_command(state, command);
 +                ui.ctx().request_repaint();
 +            }
@@ -1403,7 +1434,7 @@ index 036679fa1f..bf3918b298 100644
      Wheel { word: |w| &w.wheel_midtones, get: |s| &s.grade_midtones, get_mut: |s| &mut s.grade_midtones },
      Wheel { word: |w| &w.wheel_highlights, get: |s| &s.grade_highlights, get_mut: |s| &mut s.grade_highlights },
 diff --git a/crates/imaging/src/ui/raw_develop/mod.rs b/crates/imaging/src/ui/raw_develop/mod.rs
-index d528e75d36..53981bd173 100644
+index d528e75d36..b73816d080 100644
 --- a/crates/imaging/src/ui/raw_develop/mod.rs
 +++ b/crates/imaging/src/ui/raw_develop/mod.rs
 @@ -14,6 +14,7 @@
@@ -1591,10 +1622,6 @@ index d528e75d36..53981bd173 100644
 -                                .show(ui)
 -                        });
 -                        actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
--                    }
--                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
--                    if let Some(demosaic) = demosaic {
--                        panel = panel.demosaic(demosaic);
 +        let set_look = |overrides: &mut craft_ui::runtime::env::Overrides| {
 +            overrides.values.set(DialogButtonLook::Quiet).set(NumberLook::Inline);
 +        };
@@ -1621,19 +1648,26 @@ index d528e75d36..53981bd173 100644
 +                        w.end_gesture(&ctx, CancelReason::UndoDuringGesture);
 +                        actions.borrow_mut().push(Action::Step(step));
                      }
+-                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
+-                    if let Some(demosaic) = demosaic {
+-                        panel = panel.demosaic(demosaic);
++                    for (command, enabled) in &settings_states {
++                        cx.publish(*command, CommandState::new().enabled(*enabled));
+                     }
 -                    let out = panel.show(ui);
 -                    let mut queued = actions.borrow_mut();
 -                    queued.extend(out.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
 -                    if out.auto {
 -                        queued.push(Action::Auto);
-+                    for (command, enabled) in &settings_states {
-+                        cx.publish(*command, CommandState::new().enabled(*enabled));
-                     }
--                    if let Some(next) = out.demosaic {
--                        queued.push(Action::Demosaic(next));
 +                    let mut view = w.view;
 +                    while let Some((command, _)) = cx.take_command::<ViewCommands>() {
 +                        view.apply(command);
+                     }
+-                    if let Some(next) = out.demosaic {
+-                        queued.push(Action::Demosaic(next));
++                    w.view = view;
++                    for (command, state) in w.command_states() {
++                        cx.publish(command, state);
                      }
 -                    w.floating = floating;
 -                });
@@ -1662,10 +1696,7 @@ index d528e75d36..53981bd173 100644
 -                            actions.borrow_mut().push(Action::Mark(mark));
 -                        }
 -                        w.run_browse(command);
-+                    w.view = view;
-+                    for (command, state) in w.command_states() {
-+                        cx.publish(command, state);
-                     }
+-                    }
 -                    match (command, fired.phase) {
 -                        (RawDevelopCommands::Before, FirePhase::Press) => w.before = true,
 -                        (RawDevelopCommands::Before, FirePhase::Release) => w.before = false,
@@ -1916,19 +1947,14 @@ index d528e75d36..53981bd173 100644
 +                            let stop = ui.scope_builder(UiBuilder::new().id_salt("raw-saving").max_rect(room), |ui| {
 +                                save_images::progress_row(ui, progress, &save_words)
                              });
--                        }
++                            if stop.inner {
++                                actions.borrow_mut().push(Action::StopSaving);
++                            }
+                         }
 -                        body.show(ui, |ui, _| {
 -                            let mut bar = FullWindowZoomBar::new(Bind::bound(&mut view)).progress(progress);
 -                            if let Some(note) = note.clone() {
 -                                bar = bar.note(note);
-+                            if stop.inner {
-+                                actions.borrow_mut().push(Action::StopSaving);
-                             }
--                            bar.show(ui);
--                            if show_strip && browse.borrow().filter_bar {
--                                let mut held = browse.borrow_mut();
--                                grid::filter_row(ui, &words, &items, &mut held.filter);
-+                        }
 +                        // The histogram, the Edit column and the tools, at the end edge.
 +                        let settings = w.settings.clone();
 +                        let (before, at) = (w.before, w.hover);
@@ -1943,6 +1969,13 @@ index d528e75d36..53981bd173 100644
 +                            queued.extend(out.edit.into_iter().map(|event| Action::Edit(Box::new(event))));
 +                            if out.auto {
 +                                queued.push(Action::Auto);
+                             }
+-                            bar.show(ui);
+-                            if show_strip && browse.borrow().filter_bar {
+-                                let mut held = browse.borrow_mut();
+-                                grid::filter_row(ui, &words, &items, &mut held.filter);
++                            if let Some(next) = out.demosaic {
++                                queued.push(Action::Demosaic(next));
                              }
 -                            if let Some(readouts) = &readouts {
 -                                Row::new().show(ui, |ui, _| {
@@ -1964,9 +1997,7 @@ index d528e75d36..53981bd173 100644
 -                                        Text::new(text).role(TypeRole::Caption).show(ui);
 -                                    }
 -                                });
-+                            if let Some(next) = out.demosaic {
-+                                queued.push(Action::Demosaic(next));
-                             }
+-                            }
 -                            let samplers = &w.samplers;
 -                            let clipping_label = words.clipping.clone();
 -                            let samplers_label = words.samplers.clone();
@@ -2304,18 +2335,24 @@ index d528e75d36..53981bd173 100644
          let finish = match footer {
              Some(Footer::Finish(finish)) => finish,
              _ => self.target.accept(),
-@@ -1632,6 +1645,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1632,6 +1645,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
          let mut fields = serde_fields(&self.settings)?;
          if let serde_json::Value::Object(map) = &mut fields {
              map.insert("before".to_owned(), serde_json::Value::Bool(self.before));
++            map.insert("sections".to_owned(), serde_json::Value::from(self.look.open_names()));
 +            map.insert("compare".to_owned(), serde_json::Value::Bool(self.look.compare != camera::Compare::Off));
              map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
              let view = if self.view.is_fit() { serde_json::Value::from("fit") } else { serde_json::Value::from(self.view.zoom_percent()) };
              map.insert("view".to_owned(), view);
-@@ -1729,6 +1743,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1729,6 +1744,17 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                  self.before = flag(field, &value)?;
                  Ok(())
              }
++            "sections" => {
++                let names: Vec<String> = serde_json::from_value(value.clone()).map_err(|_| FieldRefusal::Rejects(&value).message(field))?;
++                self.look.open_only(&names);
++                Ok(())
++            }
 +            "compare" => {
 +                if flag(field, &value)? != (self.look.compare != camera::Compare::Off) {
 +                    self.look.toggle_compare();
