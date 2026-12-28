@@ -151,9 +151,18 @@ def tocar(x, y):
 def adj():
     r = d.pedir('engine.execute', command='layer.setAdjustment', params={'dither': False}); return r
 tocar(1700, 692); d.foto('71-editor')
-tocar(936 + 28 + 15 + 32 * 5, 575); d.foto('72-elegido')
-tocar(936 + 28 + 15 + 32 * 9, 575 + 32 * 2); d.foto('73-otro')
-d.tecla('Escape'); listo(16); d.foto('74-cancelado')
+def color():
+    r, g, b = ImageGrab.grab().convert('RGB').getpixel((850, 300)); return (r, g, b), max(r, g, b) - min(r, g, b) > 25
+def espera(con_color, que):
+    for _ in range(20):
+        c, hay = color()
+        if hay == con_color: print('DEGRADADO', que, 'bien', c, flush=True); return
+        listo(4)
+    d.foto('79-fallo'); raise AssertionError(f'{que}: {c}')
+espera(False, 'antes')
+tocar(936 + 28 + 15 + 32 * 5, 575); espera(True, 'elegido'); d.foto('72-elegido')
+tocar(936 + 28 + 15 + 32 * 9, 575 + 32 * 3); listo(24); d.foto('73-otro')
+u32.SetForegroundWindow(P(hv)); tecla_so(0x1B); espera(False, 'cancelado'); listo(12); d.foto('74-cancelado')
 tocar(1900, 692); d.foto('75-lista'); d.tecla('Escape'); listo(8)
 d.pedir('ui.menu.invoke', id='window.panel.gradientEditor'); listo(20); d.foto('76-panel')
 d.cerrar()
