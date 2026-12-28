@@ -130,6 +130,33 @@ def recorrer(x, y0, y1, pre):
         mover(x, y); time.sleep(1.5); k = puntero()
         if k and k not in vistos: vistos[k] = y; dibujar_puntero(k, f'{pre}-{len(vistos)}-y{y}')
     print('RECORRIDO', pre, vistos, 'estado', puntero.f, flush=True); return vistos
+def acomodar(h, w=1920, a=1040): u32.SetWindowPos(P(h), None, 0, 0, w, a, 4); u32.SetForegroundWindow(P(h)); time.sleep(4)
+# ---- Editor de degradados: el pack en su carpeta, la ventana desde Propiedades y el panel de la herramienta.
+import colorsys
+d = App(7906, retrato()); time.sleep(2)
+def hacer(cmd, **p): r = d.pedir('engine.execute', command=cmd, params=p); time.sleep(.6); return r
+def listo(seg=20):
+    # Esta maquina dibuja sin placa de video: la pantalla llega varios segundos despues que el programa.
+    for _ in range(seg // 4): d.pedir('ui.inspect'); time.sleep(4)
+def tono(h, v): return '#%02x%02x%02x' % tuple(int(c * 255) for c in colorsys.hsv_to_rgb(h % 1, .85, v))
+for n in range(75):
+    h = n / 75; d.pedir('engine.execute', command='gradient.presets.new', params={'name': f'Pack {n + 1}', 'group': 'Pack de prueba', 'stops': [[0, tono(h, .1)], [.35 + .3 * (n % 3) / 3, tono(h + .12, .8)], [1, tono(h + .3, 1)]]})
+hacer('layer.newAdjustmentLayer.gradientMap')
+hv = ventana('RZ Studio')[0]
+if hv: acomodar(hv)
+listo(16); d.foto('70-propiedades')
+def tocar(x, y):
+    u32.SetCursorPos(int(x), int(y)); time.sleep(4); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(2); u32.mouse_event(4, 0, 0, 0, 0); listo(20)
+def adj():
+    r = d.pedir('engine.execute', command='layer.setAdjustment', params={'dither': False}); return r
+tocar(1700, 692); d.foto('71-editor')
+tocar(936 + 28 + 15 + 32 * 5, 575); d.foto('72-elegido')
+tocar(936 + 28 + 15 + 32 * 9, 575 + 32 * 2); d.foto('73-otro')
+d.tecla('Escape'); listo(16); d.foto('74-cancelado')
+tocar(1900, 692); d.foto('75-lista'); d.tecla('Escape'); listo(8)
+d.pedir('ui.menu.invoke', id='window.panel.gradientEditor'); listo(20); d.foto('76-panel')
+d.cerrar()
+
 d = App(7905, retrato()); time.sleep(2)
 def hacer(cmd, **p): r = d.pedir('engine.execute', command=cmd, params=p); time.sleep(.6); return r
 hacer('layer.duplicate'); hacer('layer.smartObjects.convertToSmartObject'); hacer('filter.blur.gaussianBlur', radius=3)
@@ -137,7 +164,6 @@ hacer('layer.new.layer'); hacer('layer.createClippingMask')
 hacer('layer.newAdjustmentLayer.curves'); hacer('layer.createClippingMask')
 hacer('layer.newAdjustmentLayer.exposure', exposure=0.4); hacer('layer.createClippingMask'); time.sleep(3)
 d.foto('50-capas'); hv = ventana('RZ Studio')[0] or ventana('retrato')[0]; print('ventana', hv, flush=True)
-def acomodar(h, w=1920, a=1040): u32.SetWindowPos(P(h), None, 0, 0, w, a, 4); u32.SetForegroundWindow(P(h)); time.sleep(4)
 if hv: acomodar(hv); time.sleep(12); d.foto('50-capas')
 def listo(seg=20):
     # Esta maquina dibuja sin placa de video: la pantalla llega varios segundos despues que el programa.
@@ -166,7 +192,6 @@ if lugar:
         if v: break
     assert v, 'el control deslizante no responde'
     d.foto('57-warp-arrastre'); lento(x0 + 140, y0 + 12); d.foto('58-warp-lista'); d.tecla('Escape')
-    for e in ('flag', 'fisheye', 'twist'): ajustar(d, {'style': e, 'bend': 50, 'horizontalDistortion': 0}); listo(16); d.foto(f'59-warp-{e}')
     ajustar(d, {'style': 'arch', 'bend': 40}); listo(8)
 di = (d.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]
 d.pedir('ui.dialog.confirm', dialog=str(di.get('dialog') or di.get('id'))); listo(); quedan = d.dialogos(); d.foto('60-warp-aplicado')
