@@ -31,14 +31,23 @@ class App:
         for _ in range(60):
             try: self.s = socket.create_connection(('127.0.0.1', puerto), 60); break
             except OSError: time.sleep(1)
-        self.f = self.s.makefile('rw', encoding='utf-8', newline='\n'); self.n = 0
+        self.f = self.s.makefile('rw', encoding='utf-8', newline='\n'); self.n = 0; self.puerto = puerto
         self.pedir('auth', token=TOKEN); time.sleep(8)
         self.pedir('ui.resize', width=1920, height=1040); time.sleep(3)
         self.tecla('Escape')
     def pedir(self, metodo, **params):
-        self.n += 1
-        self.f.write(json.dumps({'id': self.n, 'method': metodo, 'params': params}) + '\n'); self.f.flush()
-        r = json.loads(self.f.readline())
+        t = time.time()
+        for intento in range(3):
+            self.n += 1
+            try:
+                self.f.write(json.dumps({'id': self.n, 'method': metodo, 'params': params}) + '\n'); self.f.flush()
+                r = json.loads(self.f.readline()); break
+            except (OSError, ValueError) as e:
+                print('RECONECTAR', metodo, repr(e), 'sigue viva:', self.p.poll() is None, round(time.time() - t, 1), flush=True)
+                if intento == 2: raise
+                self.s = socket.create_connection(('127.0.0.1', self.puerto), 60); self.f = self.s.makefile('rw', encoding='utf-8', newline='\n')
+                self.f.write(json.dumps({'id': 0, 'method': 'auth', 'params': {'token': TOKEN}}) + '\n'); self.f.flush(); self.f.readline()
+        if time.time() - t > 3: print('LENTA', metodo, round(time.time() - t, 1), flush=True)
         print(metodo, {k: v for k, v in params.items() if k != 'token'}, '->', json.dumps(r)[:260], flush=True)
         return r
     def clic(self, x, y): self.pedir('ui.click', x=x, y=y); time.sleep(2)
@@ -149,7 +158,7 @@ if h:
     def abrir(*n): ajustar(c, {'sections': list(n)}); time.sleep(2); u32.SetCursorPos(int(x0 + 200), int(y0 + 300)); time.sleep(1); u32.SetCursorPos(int(x0 + 220), int(y0 + 300)); time.sleep(4)
     abrir('detail', 'sharpen_amount', 'noise_luminance', 'noise_color', 'calibration'); c.foto('44-detalle')
     # Ventana minima, para que cada cuadro salga rapido.
-    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 640, 480, 4); time.sleep(6); x0, y0, w, a = cliente(h); X = x0 + w - 242; arriba = y0 + 39 + 149
+    t = time.time(); u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 640, 480, 4); print('ESTADO achicar tardo', round(time.time() - t, 1), 'colgada:', u32.IsHungAppWindow(ctypes.c_void_p(h)), flush=True); time.sleep(6); x0, y0, w, a = cliente(h); X = x0 + w - 242; arriba = y0 + 39 + 149
     for n in range(4): apretar(X, arriba + 100); estado('light chica ' + str(n))
     for n in range(4): apretar(x0 + w - 309 + 187, arriba + 19); estado('B&W ' + str(n))
 # OK aplica el filtro y cierra: si no, no se publica.

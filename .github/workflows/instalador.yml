@@ -86,6 +86,7 @@ jobs:
           ok &= 'color.ico' in out and 'barra.ico' in out and 'False' not in out
           sys.exit(0 if ok else 1)
       - name: Abrir una vez
+        id: probar
         continue-on-error: true
         shell: pwsh
         run: |
@@ -110,7 +111,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Publicar
-        if: inputs.publicar || github.event.workflow_run.id == 52153297495 || contains(github.event.workflow_run.head_commit.message, '[publicar]')
+        if: steps.probar.outcome == 'success' && (inputs.publicar || contains(github.event.workflow_run.head_commit.message, '[publicar]'))
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
