@@ -124,9 +124,27 @@ if h:
     ajustar(c, {'compare': True}); time.sleep(3); c.foto('35-raw-comparar')
     ajustar(c, {'view': 100}); time.sleep(6); c.foto('36-raw-comparar-100')
     ajustar(c, {'compare': False, 'view': 'fit'}); time.sleep(2)
-    u32.SetCursorPos(int(col + 120), int(y0 + 600)); time.sleep(.3)
-    for n in range(3):
-        for _ in range(5): u32.mouse_event(0x800, 0, 0, ctypes.c_ulong(-120 & 0xffffffff), 0); time.sleep(.1)
-        c.foto(f'37-raw-columna-{n}')
-    c.dialogos()
+c.cerrar()
+
+# Las secciones, con una foto chica para que la maquina sin placa de video no se atrase.
+c = App(7904, foto_grande(1200, 800)); time.sleep(3)
+c.pedir('ui.menu.invoke', id='filter.cameraRaw'); time.sleep(5); h, titulo = ventana('RAW Develop')
+if h:
+    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 1900, 1040, 4); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(4)
+    x0, y0, w, a = cliente(h); X = x0 + w - 242
+    def cabeza(y): raton(X, y); time.sleep(1.5)
+    for y in (753, 552, 311): cabeza(y)
+    time.sleep(2); c.foto('40-secciones')
+    for n, y in (('curva', 431), ('mezclador', 471), ('gradacion', 511)):
+        cabeza(y); time.sleep(1); c.foto('41-' + n)
+        if n == 'gradacion': raton(X + 75, 660); time.sleep(2); c.foto('42-rueda')
+        cabeza(y)
+    for y in (595, 595 + 34 + 90): raton(X + 163, y)
+    c.foto('43-detalle')
+    u32.SetCursorPos(int(X), int(y0 + 600)); time.sleep(.3)
+    for _ in range(12): u32.mouse_event(0x800, 0, 0, ctypes.c_ulong(-120 & 0xffffffff), 0); time.sleep(.1)
+    time.sleep(1); c.foto('44-abajo')
+    tecla_so(0x51); time.sleep(2); c.foto('45-Q')
+    t = time.time(); raton(x0 + 400, y0 + 400, x0 + 500); c.pedir('ui.inspect'); print('respuesta', round(time.time() - t, 2), 's', flush=True)
+    c.foto('46-mover')
 c.cerrar()
