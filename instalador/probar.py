@@ -130,9 +130,11 @@ c.cerrar()
 c = App(7904, foto_grande(900, 600)); time.sleep(3)
 c.pedir('ui.menu.invoke', id='filter.cameraRaw'); time.sleep(5); h, titulo = ventana('RAW Develop')
 if h:
-    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 1000, 1040, 4); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(6)
+    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 900, 1040, 4); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(6)
     x0, y0, w, a = cliente(h); X = x0 + w - 242; arriba = y0 + 39 + 149
-    def cabeza(y): raton(X, arriba + y); time.sleep(4); c.pedir('ui.inspect')
+    def toque(x, y):
+        u32.SetCursorPos(int(x), int(y)); time.sleep(2.5); u32.mouse_event(2, 0, 0, 0, 0); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(4); c.pedir('ui.inspect')
+    def cabeza(y): toque(X, arriba + y)
     c.foto('40-todo')
     for y in (543, 342, 100): cabeza(y)
     c.foto('41-cerradas')
@@ -140,7 +142,7 @@ if h:
         cabeza(y); c.foto('42-' + n)
         if n == 'gradacion': raton(X + 75, arriba + 430); time.sleep(5); c.foto('43-rueda')
         cabeza(y)
-    for y in (369, 369 + 34 + 90): raton(X + 163, arriba + y); time.sleep(4)
+    for y in (369, 369 + 34 + 90): toque(X + 163, arriba + y)
     c.pedir('ui.inspect'); c.foto('44-detalle')
     u32.SetCursorPos(int(X), int(arriba + 500)); time.sleep(.3)
     for _ in range(12): u32.mouse_event(0x800, 0, 0, ctypes.c_ulong(-120 & 0xffffffff), 0); time.sleep(.1)
