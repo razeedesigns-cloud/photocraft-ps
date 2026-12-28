@@ -139,10 +139,10 @@ if h:
         d = (c.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]; d = d.get('fields', d)
         print('ESTADO', que, {k: d.get(k) for k in ('sections', 'compare', 'shadows', 'whites', 'exposure')} if 'sections' in d else list(d)[:12], flush=True)
     estado('abierta'); c.foto('40-todo')
-    for n, y in (('effects', 543), ('color', 342), ('light', 100), ('light otra vez', 100)):
-        toque(X, arriba + y); estado('clic ' + n); c.foto('41-' + n.replace(' ', '-'))
-    u32.SetCursorPos(int(x0 + 200), int(arriba + 200)); time.sleep(3); tecla_so(0x51); time.sleep(5); estado('Q'); c.foto('46-Q')
-    u32.SetCursorPos(int(x0 + 210), int(arriba + 210)); time.sleep(4); c.foto('47-Q-mover')
-    tecla_so(0x51); time.sleep(5); estado('Q de nuevo')
-    toque(x0 + w - 319 - 21, y0 + a - 110); estado('boton comparar')
+    # Ventana minima, para que cada cuadro salga rapido: los titulos con clics de verdad.
+    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 640, 480, 4); time.sleep(6); x0, y0, w, a = cliente(h); X = x0 + w - 242; arriba = y0 + 39 + 149; print('cliente', x0, y0, w, a, flush=True)
+    u32.SetCursorPos(int(X), int(arriba + 100)); time.sleep(3)
+    for n in range(8):
+        u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.09); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(2.5); estado('light ' + str(n))
+    c.foto('41-chica')
 c.cerrar()
