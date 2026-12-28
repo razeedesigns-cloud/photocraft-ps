@@ -104,12 +104,16 @@ jobs:
           Stop-Process -Name photocraft -Force -ErrorAction SilentlyContinue
           Get-Content "$env:APPDATA\Photocraft\logs\photocraft.log" -Tail 40
           Select-String -Path "$env:APPDATA\Photocraft\config.toml" -Pattern '^(uiScale|density|darkTheme|columns|mode) '
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: capturas
-          path: capturas
-          if-no-files-found: warn
+      - name: Capturas
+        continue-on-error: true
+        shell: python
+        run: |
+          import base64, pathlib
+          for f in sorted(pathlib.Path('capturas').glob('*.png')):
+              t = base64.b64encode(f.read_bytes()).decode()
+              print('@@INI', f.stem)
+              for i in range(0, len(t), 4000): print('@@' + t[i:i + 4000])
+              print('@@FIN')
       - uses: actions/upload-artifact@v4
         with:
           name: Instalador-PhotoCraft-PS
