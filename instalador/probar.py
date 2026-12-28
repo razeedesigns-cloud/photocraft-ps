@@ -152,4 +152,13 @@ if h:
     u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 640, 480, 4); time.sleep(6); x0, y0, w, a = cliente(h); X = x0 + w - 242; arriba = y0 + 39 + 149
     for n in range(4): apretar(X, arriba + 100); estado('light chica ' + str(n))
     for n in range(4): apretar(x0 + w - 309 + 187, arriba + 19); estado('B&W ' + str(n))
+# OK aplica el filtro y cierra: si no, no se publica.
+if h:
+    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 900, 1040, 4); time.sleep(5); x0, y0, w, a = cliente(h)
+    ajustar(c, {'compare': False, 'saturation': -100, 'exposure': 1.0}); time.sleep(4)
+    for _ in range(4):
+        if not c.dialogos(): break
+        apretar(x0 + w - 146, y0 + a - 28, 0)
+    time.sleep(5); abiertos = c.dialogos(); c.foto('48-aplicado'); print('ESTADO OK aplicado:', not abiertos, flush=True)
+    assert not abiertos, 'OK no cerro la ventana'
 c.cerrar()
