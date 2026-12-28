@@ -472,10 +472,10 @@ index 3fbf497..a57e52d 100644
  /// rail's Home link and `window.home`. With no document open it reveals Home over the empty workspace; the selected
  /// Home rail link stays on Home.
 diff --git a/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs b/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
-index 24c83c4..9f93502 100644
+index 24c83c4..ad1f105 100644
 --- a/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
 +++ b/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
-@@ -428,6 +428,17 @@ impl DetailPreview {
+@@ -428,6 +428,18 @@ impl DetailPreview {
          true
      }
  
@@ -486,7 +486,8 @@ index 24c83c4..9f93502 100644
 +        let raster = RasterRect::new(document.x0, document.y0, document.x1, document.y1);
 +        let [width, height] = out.size;
 +        let texels = PixelRect::new(0, 0, width as i32, height as i32);
-+        let image = display_image(texels, display, |band, px| block_averages(&self.source, self.area, raster, factor, band, px));
++        let (source, area) = (&self.source, self.area);
++        let image = display_image(texels, display, |band, px| block_averages(source, area, raster, factor, band, px));
 +        out.pixels = image.pixels;
 +    }
 +
