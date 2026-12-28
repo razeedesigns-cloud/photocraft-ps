@@ -35,6 +35,825 @@ index db5f1c8ee3..0e24416e12 100644
              focus: cx.focus_look(),
              ring_min: tokens.size.icon.sm,
              ring_max: tokens.size.control.md,
+diff --git a/crates/draw/src/ui/gradient/map/editor_window.rs b/crates/draw/src/ui/gradient/map/editor_window.rs
+new file mode 100644
+index 0000000000..ccc07817fd
+--- /dev/null
++++ b/crates/draw/src/ui/gradient/map/editor_window.rs
+@@ -0,0 +1,297 @@
++//! The Gradient Editor window of the Gradient Map: the reference application's arrangement, with the presets in a well
++//! above the gradient's own settings and OK, Cancel, Import and Export beside them.
++
++use craft_behavior::{IconId, NumberCodec};
++use craft_theme::ControlSize;
++use craft_ui::buttons::{Button, IconButton};
++use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, clicked};
++use craft_ui::dialog::{ButtonPlace, Dialog};
++use craft_ui::pickers::Select;
++use craft_ui::runtime::env::{Env, Overrides, with_env};
++use craft_ui::runtime::requests::ColorRequest;
++use craft_ui::runtime::words::CommonWords;
++use craft_ui::sections::{DialogRole, FooterButton};
++use craft_ui::text::{NumberField, NumberLook, TextField};
++use egui::{Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
++
++use craft_color_ui::ui::gradient::{GradientEditor, StopColor, StopRef, StopRow, StopRows, StopRules, stops};
++
++use super::super::preset_grid::{preset_grid, solid};
++use super::{GradientMap, GradientMapEditor, GradientMapWords, GradientRef, MAX_STOPS, MIN_STOPS};
++
++/// The form's width and the height of its two parts, above and below the stop bar.
++const WIDTH: f32 = 430.0;
++const ABOVE: f32 = 330.0;
++const BELOW: f32 = 92.0;
++/// The presets' frame.
++const PRESETS: f32 = 226.0;
++/// The top line of a frame, under the half of its caption that stands over it.
++const LINE: f32 = 8.0;
++
++/// The open window: the map it opened with, the name being typed, and the selected stop.
++#[derive(Clone, Default)]
++pub(super) struct Editing {
++    pub(super) open: bool,
++    before: GradientMap,
++    name: Option<String>,
++    stop: Option<StopRef>,
++}
++
++impl Editing {
++    /// The window as it opens on `map`.
++    pub(super) fn start(map: &GradientMap) -> Self {
++        Editing { open: true, before: map.clone(), name: None, stop: Some(StopRef::Color(0)) }
++    }
++}
++
++/// What the window reports in a pass.
++#[derive(Default)]
++pub(super) struct WindowOutput {
++    /// The map after an edit, or the one the window opened with on Cancel.
++    pub(super) after: Option<GradientMap>,
++    pub(super) picked: Option<GradientRef>,
++    pub(super) color_requested: Option<StopColor>,
++    pub(super) import: bool,
++    pub(super) new_preset: Option<String>,
++}
++
++/// The form's inks.
++struct Inks {
++    text: Color32,
++    off: Color32,
++    line: Color32,
++}
++
++fn font() -> FontId {
++    FontId::proportional(12.0)
++}
++
++/// A frame whose caption breaks its top line.
++fn frame(ui: &Ui, rect: Rect, caption: &str, inks: &Inks) {
++    let text = ui.painter().text(pos2(rect.left() + 18.0, rect.top() + LINE), Align2::LEFT_CENTER, caption, font(), inks.text);
++    let snap = |x: f32, y: f32| pos2(x.round() + 0.5, y.round() + 0.5);
++    let (top, right, bottom) = (rect.top() + LINE, rect.right() - 1.0, rect.bottom() - 1.0);
++    let line = vec![
++        snap(text.left() - 6.0, top),
++        snap(rect.left(), top),
++        snap(rect.left(), bottom),
++        snap(right, bottom),
++        snap(right, top),
++        snap(text.right() + 6.0, top),
++    ];
++    ui.painter().add(Shape::line(line, Stroke::new(1.0, inks.line)));
++}
++
++impl GradientMapEditor<'_> {
++    /// Shows the window over `base` and reports what changed; it closes itself in `editing`.
++    pub(super) fn editor_window(
++        &self,
++        ui: &mut Ui,
++        editing: &mut Editing,
++        base: &GradientMap,
++        current: Option<GradientRef>,
++        words: &GradientMapWords,
++    ) -> WindowOutput {
++        let common = Env::of(ui).words::<CommonWords>();
++        let mut out = WindowOutput::default();
++        let mut open = true;
++        // Export has no writer in the host yet: it is listed, greyed.
++        let buttons = vec![
++            FooterButton::new(common.ok.clone(), DialogRole::Accept),
++            FooterButton::new(common.cancel.clone(), DialogRole::Cancel),
++            FooterButton::new(words.import_presets.clone(), DialogRole::Other).stays_open(true),
++            FooterButton::new(words.export_presets.clone(), DialogRole::Other).stays_open(true).enabled(false),
++        ];
++        // The window opens beside the panel it belongs to, clear of most of the picture.
++        let (panel, screen) = (ui.max_rect(), ui.ctx().content_rect());
++        let beside = panel.left() > WIDTH + 260.0;
++        let place = pos2(panel.left() - 24.0, panel.top().min(screen.bottom() - 590.0).max(screen.top() + 40.0));
++        let look = |set: &mut Overrides| {
++            set.values.set(NumberLook::Inline);
++        };
++        let shown = with_env(ui, look, |ui| {
++            let mut dialog = Dialog::new(words.editor.clone()).opened(Bind::bound(&mut open)).buttons(buttons).button_place(ButtonPlace::Side).snug();
++            if beside {
++                dialog = dialog.first_place(place, Align2::RIGHT_TOP);
++            }
++            dialog.show(ui, |ui, _| self.form(ui, editing, base, current, words, &mut out))
++        });
++        match shown.output.picked {
++            Some(0) => editing.open = false,
++            Some(2) => out.import = true,
++            Some(1) => {
++                editing.open = false;
++                out.after = (editing.before != *base).then(|| editing.before.clone());
++            }
++            _ if !open => {
++                // Enter on the form accepts; Escape and the close action cancel.
++                editing.open = false;
++                if !matches!(
++                    shown.output.closed,
++                    Some(craft_ui::runtime::overlay::CloseReason::Enter | craft_ui::runtime::overlay::CloseReason::Activated)
++                ) {
++                    out.after = (editing.before != *base).then(|| editing.before.clone());
++                }
++            }
++            _ => {}
++        }
++        if !editing.open {
++            ui.ctx().request_repaint();
++        }
++        out
++    }
++
++    fn form(
++        &self,
++        ui: &mut Ui,
++        editing: &mut Editing,
++        base: &GradientMap,
++        current: Option<GradientRef>,
++        words: &GradientMapWords,
++        out: &mut WindowOutput,
++    ) {
++        let inks = {
++            let env = Env::of(ui);
++            let colors = &env.tokens.tokens().color;
++            Inks { text: solid(colors.text.normal), off: solid(colors.text.disabled), line: solid(colors.line.control_edge) }
++        };
++        let (room, _) = ui.allocate_exact_size(vec2(WIDTH, ABOVE), Sense::hover());
++        let at = |x: f32, y: f32| room.min + vec2(x, y);
++        let caption = |ui: &Ui, x: f32, y: f32, text: &str| {
++            ui.painter().text(at(x, y), Align2::RIGHT_CENTER, format!("{text}:"), font(), inks.text);
++        };
++
++        frame(ui, Rect::from_min_size(room.min, vec2(WIDTH, PRESETS)), words.presets.as_str(), &inks);
++        let well = Rect::from_min_max(at(10.0, 20.0), at(WIDTH - 11.0, PRESETS - 11.0));
++        let mut place = ui.new_child(UiBuilder::new().id_salt("gradient-editor-presets").max_rect(well));
++        if let Some(key) = preset_grid(&mut place, self.presets, current, well.size()) {
++            out.picked = Some(key);
++            editing.name = None;
++            editing.stop = Some(StopRef::Color(0));
++        }
++
++        // The name, and New, which keeps the gradient as a preset under it.
++        let y = PRESETS + 22.0;
++        let preset = match current {
++            Some(GradientRef::Item { group, item }) => {
++                self.presets.get(group).and_then(|group| group.items.get(item)).map(|preset| preset.name.clone())
++            }
++            _ => None,
++        };
++        let mut name = editing.name.clone().or(preset).unwrap_or_else(|| words.custom.as_str().to_owned());
++        caption(ui, 74.0, y, words.name.as_str());
++        let field = Rect::from_min_max(at(80.0, y - 12.0), at(WIDTH - 88.0, y + 12.0));
++        let typed = TextField::new(words.name.clone(), Bind::given(name.clone())).id_salt("gradient-editor-name").show_at(ui, field);
++        if let Some(text) = typed.value() {
++            name.clone_from(text);
++            editing.name = Some(text.clone());
++        }
++        let new = Rect::from_min_max(at(WIDTH - 76.0, y - 13.0), at(WIDTH, y + 13.0));
++        let new = Button::new(words.new.clone()).variant(craft_ui::buttons::PILL_OUTLINE).id_salt("gradient-editor-new").show_at(ui, new);
++        if clicked(&new) {
++            let name = name.trim();
++            out.new_preset = Some(if name.is_empty() { words.custom.as_str().to_owned() } else { name.to_owned() });
++            editing.name = None;
++        }
++
++        let y = PRESETS + 51.0;
++        caption(ui, 74.0, y, words.kind.as_str());
++        let kinds = [Entry::new(0_u8, words.solid.clone()), Entry::new(1, words.noise.clone()).enabled(false)];
++        let _ = Select::new(words.kind.clone(), Bind::given(0), &kinds)
++            .id_salt("gradient-editor-kind")
++            .show_at(ui, Rect::from_min_max(at(80.0, y - 12.0), at(154.0, y + 12.0)));
++
++        let y = PRESETS + 80.0;
++        caption(ui, 74.0, y, words.smoothness.as_str());
++        let percent = |ui: &Ui, decimals: usize| NumberCodec::new(Env::of(ui).units().reader(None), decimals);
++        let codec = percent(ui, 0);
++        let smoothness = NumberField::new(words.smoothness.clone(), Bind::given(Some(f64::from(base.smoothness * 100.0).round())))
++            .range(0.0..=100.0)
++            .step(1.0)
++            .codec(codec)
++            .commit_decimals(0)
++            .popup_slider(0.0..=100.0)
++            .id_salt("gradient-editor-smoothness")
++            .show_at(ui, Rect::from_min_max(at(80.0, y - 12.0), at(140.0, y + 12.0)));
++        if let Some(value) = smoothness.value().copied().flatten() {
++            out.after = Some(GradientMap { smoothness: (value / 100.0).clamp(0.0, 1.0) as f32, ..base.clone() });
++        }
++        ui.painter().text(at(146.0, y), Align2::LEFT_CENTER, "%", font(), inks.text);
++
++        // The stop bar takes the whole width under them.
++        let rules = StopRules::new(StopRows::ColorOnly).stops(MIN_STOPS, MAX_STOPS);
++        let mut editor = GradientEditor::new(words.stops.clone(), Bind::given(base.stops.clone()))
++            .rules(rules.clone())
++            .midpoints(false)
++            .fields(false)
++            .shared_selection(Bind::bound(&mut editing.stop));
++        if let Some(sampler) = self.sampler {
++            editor = editor.sampler(sampler);
++        }
++        let bar = editor.show(ui);
++        if let Some(stops) = bar.edit.events.value().cloned() {
++            out.after = Some(GradientMap { stops, ..base.clone() });
++        }
++        out.color_requested = bar.color_requested;
++
++        let (room, _) = ui.allocate_exact_size(vec2(WIDTH, BELOW), Sense::hover());
++        let at = |x: f32, y: f32| room.min + vec2(x, y);
++        frame(ui, room, words.stops_group.as_str(), &inks);
++        let index = match editing.stop {
++            Some(StopRef::Color(index)) if index < base.stops.color.len() => Some(index),
++            _ => None,
++        };
++        let line = |ui: &Ui, y: f32, name: &str, ink: Color32| {
++            ui.painter().text(at(82.0, y), Align2::RIGHT_CENTER, format!("{name}:"), font(), ink);
++            ui.painter().text(at(276.0, y), Align2::RIGHT_CENTER, format!("{}:", words.location.as_str()), font(), ink);
++        };
++        let boxed = |ui: &Ui, from: f32, to: f32, y: f32| {
++            ui.painter().rect_stroke(Rect::from_min_max(at(from, y - 11.0), at(to, y + 11.0)), 2.0, Stroke::new(1.0, inks.line), StrokeKind::Inside);
++        };
++        // A Gradient Map has no opacity stops: the row is there, greyed.
++        let y = 30.0;
++        line(ui, y, words.opacity.as_str(), inks.off);
++        boxed(ui, 88.0, 148.0, y);
++        boxed(ui, 282.0, 334.0, y);
++        let bin = |y: f32| Rect::from_center_size(at(354.0, y), Vec2::splat(24.0));
++        let trash = |salt: &'static str, on: bool| {
++            IconButton::new(IconId::new("trash")).label(words.delete.clone()).size(ControlSize::Sm).enabled(on).id_salt(salt)
++        };
++        let _ = trash("gradient-editor-opacity-delete", false).show_at(ui, bin(y));
++
++        let y = 62.0;
++        line(ui, y, words.color.as_str(), if index.is_some() { inks.text } else { inks.off });
++        let removable = index.is_some() && base.stops.color.len() > MIN_STOPS;
++        let delete = trash("gradient-editor-color-delete", removable).show_at(ui, bin(y));
++        let Some(index) = index else {
++            boxed(ui, 88.0, 148.0, y);
++            boxed(ui, 282.0, 334.0, y);
++            return;
++        };
++        let stop = base.stops.color[index];
++        let color = Rect::from_min_max(at(88.0, y - 11.0), at(148.0, y + 11.0));
++        ui.painter().rect_filled(color.shrink(2.0), 0.0, Color32::from(stop.color));
++        boxed(ui, 88.0, 148.0, y);
++        let pressed = ui.interact(color, ui.id().with("gradient-editor-color"), Sense::click());
++        pressed.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, words.color.as_str()));
++        if pressed.clicked() {
++            let request = ColorRequest::new("gradient-stop", stop.color).title(words.stop_color.clone());
++            out.color_requested = Some(StopColor::new(index, stop.tag, request).at(color));
++        }
++        let codec = percent(ui, 1);
++        let location = NumberField::new(words.location.clone(), Bind::given(Some((f64::from(stop.location) * 1000.0).round() / 10.0)))
++            .range(0.0..=100.0)
++            .step(1.0)
++            .codec(codec)
++            .commit_decimals(1)
++            .id_salt("gradient-editor-location")
++            .show_at(ui, Rect::from_min_max(at(282.0, y - 11.0), at(334.0, y + 11.0)));
++        let moved =
++            location.value().copied().flatten().and_then(|value| stops::move_to(&base.stops, StopRow::Color, index, (value / 100.0) as f32, &rules));
++        let removed = if clicked(&delete) { stops::remove(&base.stops, StopRow::Color, index, &rules) } else { None };
++        if let Some((stops, index)) = removed.or(moved) {
++            out.after = Some(GradientMap { stops, ..base.clone() });
++            editing.stop = Some(StopRef::Color(index));
++        }
++    }
++}
+diff --git a/crates/draw/src/ui/gradient/map/mod.rs b/crates/draw/src/ui/gradient/map/mod.rs
+index 273ba5eb9d..f553244ebf 100644
+--- a/crates/draw/src/ui/gradient/map/mod.rs
++++ b/crates/draw/src/ui/gradient/map/mod.rs
+@@ -7,23 +7,26 @@
+ #[cfg(feature = "suite")]
+ pub(crate) mod stories;
+ 
+-use craft_behavior::{EditEvent, Mixed};
+-use craft_ui::buttons::Button;
++mod editor_window;
++
++use craft_behavior::{EditEvent, IconId, Mixed};
++use craft_ui::buttons::IconButton;
+ use craft_ui::choice::Checkbox;
+-use craft_ui::contract::{Bind, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, clicked};
+-use craft_ui::display::{Shade, Text};
++use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, Sizing, clicked};
+ use craft_ui::form::Field;
+ use craft_ui::layout_components::Stack;
+-use craft_ui::patterns::presets::{PickerField, PresetFns, PresetPicker, PresetRow, PresetSource};
++use craft_ui::pickers::Select;
++use craft_ui::popover::Popover;
+ use craft_ui::runtime::env::{Env, Label};
+-use craft_ui::style::TypeRole;
+-use egui::{Response, Ui};
++use egui::{Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2};
+ use std::sync::Arc;
+ 
+-use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, Sampler, StopColor, StopRows, StopRules};
++use craft_color_ui::ui::gradient::{ColorStop, GradientStops, Sampler, StopColor};
+ use serde::{Deserialize, Serialize};
+ 
++use super::preset_grid::{paint_bar, preset_grid, solid};
+ use super::{GradientGroup, GradientRef};
++use editor_window::{Editing, WindowOutput};
+ 
+ const MAX_STOPS: usize = 64;
+ const MIN_STOPS: usize = 2;
+@@ -43,12 +46,26 @@ pub struct GradientMap {
+     pub reverse: bool,
+     /// Whether the mapped colours are dithered.
+     pub dither: bool,
++    /// How colours mix between the stops: `classic`, `perceptual`, `linear` or `smooth`; empty is `classic`.
++    #[serde(default)]
++    pub method: String,
++    /// How far the mix is smoothed at the stops, 0..=1.
++    #[serde(default)]
++    pub smoothness: f32,
+ }
+ 
+ impl GradientMap {
+     /// The map through `stops`, with the two options.
+     pub fn new(stops: GradientStops, reverse: bool, dither: bool) -> Self {
+-        Self { stops, reverse, dither }
++        Self { stops, reverse, dither, method: String::new(), smoothness: 0.0 }
++    }
++
++    /// The map mixing its colours by `method`, smoothed by `smoothness` (0..=1).
++    #[must_use]
++    pub fn mixed_by(mut self, method: impl Into<String>, smoothness: f32) -> Self {
++        self.method = method.into();
++        self.smoothness = smoothness;
++        self
+     }
+ }
+ 
+@@ -59,18 +76,40 @@ craft_ui::words! {
+         gradient_map: "gradientMap.title" = "Gradient Map";
+         /// The stop bar.
+         stops: "gradientMap.stops" = "Gradient stops";
+-        /// The preset picker.
+-        preset: "gradientMap.preset" = "Preset";
+-        /// The picker's placeholder while the stops are no preset.
++        /// The gradient, which opens the editor window.
++        edit: "gradientMap.edit" = "Click to edit the gradient";
++        /// The button that lists the presets.
++        presets: "gradientMap.presets" = "Presets";
++        /// The name of a gradient that is no preset.
+         custom: "gradientMap.custom" = "Custom";
+-        /// How to add another stop on the gradient.
+-        add_stop_hint: "gradientMap.addStopHint" = "Click below the ramp to add a stop.";
+         /// The command that imports presets.
+-        import_presets: "gradientMap.importPresets" = "Import .GRD";
++        import_presets: "gradientMap.importPresets" = "Import…";
++        /// The command that saves presets to a file.
++        export_presets: "gradientMap.exportPresets" = "Export…";
+         /// The Reverse option.
+         reverse: "gradientMap.reverse" = "Reverse";
+         /// The Dither option.
+         dither: "gradientMap.dither" = "Dither";
++        /// The mixing method and its choices.
++        method: "gradientMap.method" = "Method";
++        perceptual: "gradientMap.perceptual" = "Perceptual";
++        linear: "gradientMap.linear" = "Linear";
++        classic: "gradientMap.classic" = "Classic";
++        smooth: "gradientMap.smooth" = "Smooth";
++        /// The editor window.
++        editor: "gradientMap.editor" = "Gradient Editor";
++        name: "gradientMap.name" = "Name";
++        new: "gradientMap.new" = "New";
++        kind: "gradientMap.kind" = "Type";
++        solid: "gradientMap.solid" = "Solid";
++        noise: "gradientMap.noise" = "Noise";
++        smoothness: "gradientMap.smoothness" = "Smoothness";
++        stops_group: "gradientMap.stopsGroup" = "Stops";
++        opacity: "gradientMap.opacity" = "Opacity";
++        color: "gradientMap.color" = "Color";
++        location: "gradientMap.location" = "Location";
++        delete: "gradientMap.delete" = "Delete";
++        stop_color: "gradientMap.stopColor" = "Color Picker (Stop Color)";
+     }
+ }
+ 
+@@ -84,13 +123,16 @@ pub struct GradientMapOutput {
+     pub event: Option<EditEvent<GradientMap>>,
+     /// The colour of a stop to ask the user for.
+     pub color_requested: Option<StopColor>,
+-    /// Import .GRD was chosen: the host opens its file dialog. The value is unchanged.
++    /// Import was chosen: the host opens its file dialog. The value is unchanged.
+     pub import: bool,
++    /// New was pressed: the host keeps the map's gradient as a preset of this name.
++    pub new_preset: Option<String>,
+ }
+ 
+-/// Photoshop's Gradient Map editor: top to bottom the preset picker (a pick replaces the stops with the preset's colour
+-/// stops, opacity dropped), Import .GRD, the stop bar of two to 64 colour stops without midpoints, and the Reverse and
+-/// Dither options. Each change is one edit.
++/// Photoshop's Gradient Map editor: the gradient as a bar with the presets behind the arrow at its end, then Dither,
++/// Reverse and the mixing method. A press on the bar opens the Gradient Editor window: the presets as swatches in their
++/// folders, the name, the smoothness and the stop bar of two to 64 colour stops. A pick replaces the stops with the
++/// preset's colour stops, opacity dropped. Each change is one edit; Cancel in the window puts back the map it opened with.
+ #[must_use = "show the editor with `show`"]
+ #[derive(Pattern, craft_ui::contract::Props)]
+ pub struct GradientMapEditor<'a> {
+@@ -123,6 +165,26 @@ impl<'a> GradientMapEditor<'a> {
+         })
+     }
+ 
++    /// The preset whose colours the map has, the one picked last where several have them.
++    fn current(&self, base: &GradientMap, preferred: Option<GradientRef>) -> Option<GradientRef> {
++        // The host keeps locations to a thousandth and colours to 8 bits, so equal stops are near, not the same.
++        let near = |a: &ColorStop, b: &ColorStop| {
++            let close = |a: f32, b: f32| (a - b).abs() < 0.003;
++            close(a.location, b.location) && close(a.color.r, b.color.r) && close(a.color.g, b.color.g) && close(a.color.b, b.color.b)
++        };
++        let matches = |&key: &GradientRef| {
++            let GradientRef::Item { group, item } = key else { return false };
++            let Some(preset) = self.presets.get(group).and_then(|group| group.items.get(item)) else { return false };
++            preset.stops.color.len().min(MAX_STOPS) == base.stops.color.len()
++                && self
++                    .preset_colors(key)
++                    .is_some_and(|mut colors| base.stops.color.iter().all(|stop| colors.next().is_some_and(|other| near(stop, &other))))
++        };
++        preferred.filter(matches).or_else(|| {
++            self.presets.iter().enumerate().flat_map(|(group, g)| (0..g.items.len()).map(move |item| GradientRef::Item { group, item })).find(matches)
++        })
++    }
++
+     /// Shows the editor across the available width.
+     pub fn show(self, ui: &mut Ui) -> GradientMapOutput {
+         let words = Env::of(ui).words::<GradientMapWords>();
+@@ -130,78 +192,85 @@ impl<'a> GradientMapEditor<'a> {
+         let label: Arc<str> = Arc::from(words.gradient_map.as_str());
+         let set = |after: GradientMap| EditEvent::set(Mixed::Same(base.clone()), after, Arc::clone(&label), None);
+         let mut event = None;
+-        let mut color_requested = None;
+-        let mut import = false;
+-        let (preset_label, custom, import_label, stops_label) =
+-            (words.preset.clone(), words.custom.clone(), words.import_presets.clone(), words.stops.clone());
+-        let (reverse_label, dither_label) = (words.reverse.clone(), words.dither.clone());
++        let mut window = WindowOutput::default();
+         let shown = Stack::new().label(self.label.clone()).show(ui, |ui, cx| {
+-            let source = PresetSource::new(self.presets, PresetFns::new(preset_rows));
+-            // Stop tags identify host data, so they do not determine which preset's colours match.
+-            let matches = |&key: &GradientRef| {
+-                self.preset_colors(key).is_some_and(|colors| colors.map(|s| s.with_tag(0)).eq(base.stops.color.iter().map(|s| s.with_tag(0))))
+-            };
+-            let preferred = cx.keep::<PickedPreset>().0.filter(matches);
+-            let mut items =
+-                self.presets.iter().enumerate().flat_map(|(group, g)| (0..g.items.len()).map(move |item| GradientRef::Item { group, item }));
+-            let current = preferred.or_else(|| items.find(matches));
+-            let picked = Field::new(preset_label.clone())
+-                .show(ui, |ui, _| {
+-                    PresetPicker::new(preset_label.clone(), Bind::given(current), &source, Bind::kept())
+-                        .field(PickerField::Name)
+-                        .placeholder(custom.clone())
+-                        .show(ui)
+-                        .picked
+-                })
+-                .inner
+-                .flatten();
+-            if let Some(key) = picked
+-                && let Some(colors) = self.preset_colors(key)
+-            {
+-                cx.keep::<PickedPreset>().0 = Some(key);
+-                event = Some(set(GradientMap { stops: GradientStops::new(colors.collect()), ..base.clone() }));
+-            }
+-            if clicked(&Button::new(import_label.clone()).show(ui)) {
+-                import = true;
+-            }
+-            if base.stops.color.len() < MAX_STOPS {
+-                Text::new(words.add_stop_hint.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
++            let current = self.current(&base, cx.keep::<PickedPreset>().0);
++            let mut editing = std::mem::take(cx.keep::<Editing>());
++            let mut listed = cx.memory::<Listed>().0;
++            let mut picked = None;
++
++            let width = ui.available_width();
++            let width = if width.is_finite() { width.max(80.0) } else { GRID.x };
++            let (row, _) = ui.allocate_exact_size(vec2(width, BAR_HEIGHT), Sense::hover());
++            let bar = Rect::from_min_max(row.min, pos2(row.right() - ARROW, row.bottom()));
++            let response = ui.interact(bar, ui.id().with("gradient-map-bar"), Sense::click());
++            response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, words.edit.as_str()));
++            paint_bar(ui, bar.shrink(1.0), &base.stops);
++            let colors = Env::of(ui);
++            let colors = &colors.tokens.tokens().color;
++            let edge = if response.hovered() { solid(colors.text.normal) } else { solid(colors.line.control_edge) };
++            ui.painter().rect_stroke(bar, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
++            if response.on_hover_text(words.edit.as_str()).clicked() && !editing.open {
++                editing = Editing::start(&base);
+             }
+-            let rules = StopRules::new(StopRows::ColorOnly).stops(MIN_STOPS, MAX_STOPS);
+-            let mut editor =
+-                GradientEditor::new(stops_label.clone(), Bind::given(base.stops.clone())).rules(rules).midpoints(false).location_decimals(1);
+-            if let Some(sampler) = self.sampler {
+-                editor = editor.sampler(sampler);
++            let arrow = Rect::from_min_max(pos2(bar.right(), row.top()), row.max);
++            let arrow = IconButton::new(IconId::new("chevron_down")).label(words.presets.clone()).id_salt("gradient-map-presets").show_at(ui, arrow);
++            if clicked(&arrow) {
++                listed = !listed;
+             }
+-            let bar = editor.show(ui);
+-            if let Some(edit) = bar.edit.events.value().cloned() {
+-                event = Some(set(GradientMap { stops: edit, ..base.clone() }));
++            Popover::new(words.presets.clone(), Bind::bound(&mut listed)).opened_by(&arrow).show(ui, |ui, _| {
++                picked = preset_grid(ui, self.presets, current, GRID).or(picked);
++            });
++            cx.memory::<Listed>().0 = listed;
++
++            let mut dither = base.dither;
++            if !Checkbox::new(Bind::bound(&mut dither)).label(words.dither.clone()).show(ui).events.is_empty() {
++                event = Some(set(GradientMap { dither, ..base.clone() }));
+             }
+-            color_requested = bar.color_requested;
+             let mut reverse = base.reverse;
+-            let toggled = !Checkbox::new(Bind::bound(&mut reverse)).label(reverse_label.clone()).show(ui).events.is_empty();
+-            if toggled {
++            if !Checkbox::new(Bind::bound(&mut reverse)).label(words.reverse.clone()).show(ui).events.is_empty() {
+                 event = Some(set(GradientMap { reverse, ..base.clone() }));
+             }
+-            let mut dither = base.dither;
+-            let toggled = !Checkbox::new(Bind::bound(&mut dither)).label(dither_label.clone()).show(ui).events.is_empty();
+-            if toggled {
+-                event = Some(set(GradientMap { dither, ..base.clone() }));
++            let methods = [("perceptual", &words.perceptual), ("linear", &words.linear), ("classic", &words.classic), ("smooth", &words.smooth)]
++                .map(|(id, name)| Entry::new(id.to_owned(), name.clone()));
++            let method = if base.method.is_empty() { "classic".to_owned() } else { base.method.clone() };
++            Field::new(words.method.clone()).sizing(Sizing::Content).show(ui, |ui, _| {
++                let chosen = Select::new(words.method.clone(), Bind::given(method.clone()), &methods).show(ui);
++                if let Some(method) = chosen.value() {
++                    event = Some(set(GradientMap { method: method.clone(), ..base.clone() }));
++                }
++            });
++
++            if editing.open {
++                window = self.editor_window(ui, &mut editing, &base, current, &words);
++                picked = window.picked.or(picked);
++                if let Some(after) = window.after.take() {
++                    event = Some(set(after));
++                }
++            }
++            *cx.keep::<Editing>() = editing;
++            if let Some(key) = picked
++                && let Some(colors) = self.preset_colors(key)
++            {
++                cx.keep::<PickedPreset>().0 = Some(key);
++                event = Some(set(GradientMap { stops: GradientStops::new(colors.collect()), ..base.clone() }));
+             }
+         });
+-        GradientMapOutput { response: shown.output, event, color_requested, import }
++        GradientMapOutput {
++            response: shown.output,
++            event,
++            color_requested: window.color_requested,
++            import: window.import,
++            new_preset: window.new_preset,
++        }
+     }
+ }
+ 
+-/// The picker's rows: each group's header, then its presets. A header's key names no preset (`item == usize::MAX`).
+-fn preset_rows(presets: &&[GradientGroup], _: &Env) -> Vec<PresetRow<GradientRef>> {
+-    presets
+-        .iter()
+-        .enumerate()
+-        .flat_map(|(group, g)| {
+-            let header = PresetRow::group(GradientRef::Item { group, item: usize::MAX }, g.name.clone(), 0);
+-            let items = g.items.iter().enumerate().map(move |(item, p)| PresetRow::item(GradientRef::Item { group, item }, p.name.clone(), 1));
+-            std::iter::once(header).chain(items)
+-        })
+-        .collect()
+-}
++/// The height of the gradient's bar, the width of the arrow at its end, and the size of the presets behind the arrow.
++const BAR_HEIGHT: f32 = 28.0;
++const ARROW: f32 = 16.0;
++const GRID: egui::Vec2 = vec2(338.0, 320.0);
++
++/// Whether the list of presets behind the arrow is open.
++#[derive(Clone, Copy, Default)]
++struct Listed(bool);
+diff --git a/crates/draw/src/ui/gradient/mod.rs b/crates/draw/src/ui/gradient/mod.rs
+index 311d029f57..520c377c80 100644
+--- a/crates/draw/src/ui/gradient/mod.rs
++++ b/crates/draw/src/ui/gradient/mod.rs
+@@ -13,6 +13,7 @@ pub mod gradient_line;
+ pub mod gradient_overlay;
+ pub mod map;
+ pub(crate) mod palette;
++pub(crate) mod preset_grid;
+ pub(crate) mod swatch;
+ pub(crate) mod tile;
+ 
+@@ -22,5 +23,6 @@ pub use gradient_line::{GradientLine, LineGradient, LinePart};
+ pub use gradient_overlay::{GradientLineWords, GradientOverlay, GradientOverlayOutput, GradientOverlayStyle};
+ pub use map::{GradientMap, GradientMapEditor, GradientMapOutput};
+ pub use palette::{GradientGroup, GradientItem, GradientPalette, GradientPaletteOutput, GradientRef, RampSampler};
++pub use preset_grid::preset_grid;
+ pub use swatch::{GradientSwatch, GradientSwatchOutput};
+ pub use tile::{FocusOutline, GradientTile};
+diff --git a/crates/draw/src/ui/gradient/preset_grid.rs b/crates/draw/src/ui/gradient/preset_grid.rs
+new file mode 100644
+index 0000000000..6e67be6966
+--- /dev/null
++++ b/crates/draw/src/ui/gradient/preset_grid.rs
+@@ -0,0 +1,180 @@
++//! [`preset_grid`]: the presets of a gradient editor as the reference application lists them: folders that open and
++//! close, each holding small square swatches with the gradient drawn from corner to corner, in a sunken well that
++//! scrolls.
++
++use std::collections::BTreeSet;
++
++use craft_theme::{Rgba, Srgba};
++use craft_ui::contract::{Props as _, Scroll, ShowContainer as _};
++use craft_ui::layout_components::Stack;
++use craft_ui::primitives::{IconSpec, paint_icon};
++use craft_ui::runtime::env::Env;
++use craft_ui::style::DataColor;
++use egui::{Align2, Color32, FontId, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
++
++use craft_behavior::IconId;
++use craft_color_ui::ui::gradient::{GradientRamp, GradientStops, StopRows, default_sampler};
++
++use super::{GradientGroup, GradientRef};
++
++/// A swatch's side and the way from one to the next.
++const CELL: f32 = 30.0;
++const PITCH: f32 = 32.0;
++/// The height of a folder's row.
++const FOLDER: f32 = 26.0;
++/// The room kept for the scroll bar.
++const BAR: f32 = 12.0;
++
++/// Which folders are open, and the folders seen so far: a folder that comes later (an import) opens by itself.
++#[derive(Clone, Default)]
++struct Folders {
++    seen: BTreeSet<String>,
++    open: BTreeSet<String>,
++}
++
++/// Colours of the theme as egui draws them.
++pub(super) fn solid(color: Rgba) -> Color32 {
++    Color32::from(Srgba::from(color))
++}
++
++/// Shows `groups` in a well of `size` and returns the preset a click picked. `selected` is ringed. The first folder
++/// opens at first, as does the folder of the selected preset and every folder that is added later.
++pub fn preset_grid(ui: &mut Ui, groups: &[GradientGroup], selected: Option<GradientRef>, size: Vec2) -> Option<GradientRef> {
++    let env = Env::of(ui);
++    let colors = &env.tokens.tokens().color;
++    let (text, muted, hover) = (solid(colors.text.normal), solid(colors.text.muted), solid(colors.state.hover));
++    let (well, edge, ring) = (solid(colors.surface.sunken), solid(colors.line.control_edge), solid(colors.accent.solid));
++    let (room, _) = ui.allocate_exact_size(size, Sense::hover());
++    ui.painter().rect_filled(room, 0.0, well);
++    ui.painter().rect_stroke(room, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
++
++    // One memory for every place that lists the presets, so the folders stay as the user left them.
++    let key = Id::new("craft_draw.gradient_presets.folders");
++    let mut folders = ui.data(|data| data.get_temp::<Folders>(key)).unwrap_or_default();
++    let first = folders.seen.is_empty();
++    let chosen = selected.and_then(|key| match key {
++        GradientRef::Item { group, .. } => Some(group),
++        GradientRef::Recent(_) => None,
++    });
++    let mut changed = false;
++    for (at, group) in groups.iter().enumerate() {
++        if folders.seen.insert(group.name.clone()) {
++            changed = true;
++            if !first || at == 0 || chosen == Some(at) {
++                folders.open.insert(group.name.clone());
++            }
++        }
++    }
++
++    let inner = room.shrink(1.0);
++    let columns = (((inner.width() - BAR - 4.0) / PITCH).floor() as usize).max(1);
++    let rows = |count: usize| count.div_ceil(columns) as f32 * PITCH;
++    let mut picked = None;
++    let _ = Stack::new().id_salt("gradient-presets").fill().scroll(Scroll::vertical().at_rest()).show_at(ui, inner, |ui, _| {
++        let heights: Vec<f32> =
++            groups.iter().map(|group| FOLDER + if folders.open.contains(&group.name) { rows(group.items.len()) + 6.0 } else { 0.0 }).collect();
++        let (all, _) = ui.allocate_exact_size(vec2(inner.width() - BAR, heights.iter().sum::<f32>().max(1.0)), Sense::hover());
++        let clip = ui.clip_rect();
++        let base = ui.id();
++        let mut top = all.top();
++        for (at, (group, height)) in groups.iter().zip(&heights).enumerate() {
++            let bar = Rect::from_min_size(pos2(all.left(), top), vec2(all.width(), FOLDER));
++            let open = folders.open.contains(&group.name);
++            top += height;
++            if bar.intersects(clip) {
++                let head = ui.interact(bar, base.with(("gradient-folder", at)), Sense::click());
++                head.widget_info(|| WidgetInfo::selected(WidgetType::DisclosureTriangle, true, open, group.name.as_str()));
++                let painter = ui.painter();
++                painter.rect_filled(bar.shrink2(vec2(0.0, 1.0)), 0.0, if head.hovered() { hover } else { hover.gamma_multiply(0.6) });
++                let c = pos2(bar.left() + 11.0, bar.center().y);
++                let arrow =
++                    if open { [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)] } else { [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)] };
++                painter.line(arrow.map(|d| c + d).to_vec(), Stroke::new(1.2, text));
++                let folder = Rect::from_center_size(pos2(bar.left() + 28.0, bar.center().y), Vec2::splat(15.0));
++                let icon = IconSpec::svg(IconId::new(if open { "folder_open" } else { "folder" })).data_color(DataColor::new(text));
++                paint_icon(painter, &env.tokens, env.direction, folder, &icon);
++                painter.text(pos2(bar.left() + 42.0, bar.center().y), Align2::LEFT_CENTER, &group.name, FontId::proportional(12.0), text);
++                let count = group.items.len().to_string();
++                painter.text(pos2(bar.right() - 8.0, bar.center().y), Align2::RIGHT_CENTER, count, FontId::proportional(11.0), muted);
++                if head.clicked() {
++                    changed = true;
++                    if !folders.open.remove(&group.name) {
++                        folders.open.insert(group.name.clone());
++                    }
++                }
++            }
++            if !open {
++                continue;
++            }
++            let start = pos2(all.left() + 2.0, bar.bottom() + 2.0);
++            // Only the rows in view are sampled and drawn: a pack holds hundreds of gradients.
++            let from = ((clip.top() - start.y) / PITCH).floor().max(0.0) as usize * columns;
++            let to = (((clip.bottom() - start.y) / PITCH).ceil().max(0.0) as usize * columns).min(group.items.len());
++            for item in from.min(to)..to {
++                let cell = Rect::from_min_size(start + vec2((item % columns) as f32, (item / columns) as f32) * PITCH, Vec2::splat(CELL));
++                let preset = &group.items[item];
++                let key = GradientRef::Item { group: at, item };
++                let on = selected == Some(key);
++                let response = ui.interact(cell, base.with(("gradient-preset", at, item)), Sense::click());
++                response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, preset.name.as_str()));
++                paint_swatch(ui, cell, &preset.stops);
++                if on {
++                    ui.painter().rect_stroke(cell.expand(1.0), 0.0, Stroke::new(2.0, ring), StrokeKind::Outside);
++                } else if response.hovered() {
++                    ui.painter().rect_stroke(cell, 0.0, Stroke::new(1.0, text), StrokeKind::Outside);
++                }
++                if response.clicked() {
++                    picked = Some(key);
++                }
++                let _ = response.on_hover_text(&preset.name);
++            }
++        }
++    });
++    if changed {
++        ui.data_mut(|data| data.insert_temp(key, folders));
++        ui.ctx().request_repaint();
++    }
++    picked
++}
++
++/// A gradient from the top left corner of `rect` to the bottom right one, over a grid where it is translucent.
++fn paint_swatch(ui: &Ui, rect: Rect, stops: &GradientStops) {
++    let colors = GradientRamp::colors(stops, &default_sampler(StopRows::Split));
++    under(ui, rect, &colors);
++    if let Some(mesh) = GradientRamp::diagonal_mesh(rect, &colors) {
++        ui.painter().add(Shape::mesh(mesh));
++    }
++}
++
++/// A gradient along `rect`, from left to right, over a grid where it is translucent.
++pub(super) fn paint_bar(ui: &Ui, rect: Rect, stops: &GradientStops) {
++    let colors = GradientRamp::colors(stops, &default_sampler(StopRows::Split));
++    under(ui, rect, &colors);
++    let mut mesh = Mesh::default();
++    for (at, color) in &colors {
++        let x = rect.left() + rect.width() * at;
++        let base = mesh.vertices.len() as u32;
++        let color = Color32::from(*color);
++        mesh.colored_vertex(Pos2::new(x, rect.top()), color);
++        mesh.colored_vertex(Pos2::new(x, rect.bottom()), color);
++        if base >= 2 {
++            mesh.add_triangle(base - 2, base - 1, base);
++            mesh.add_triangle(base - 1, base + 1, base);
++        }
++    }
++    ui.painter().add(Shape::mesh(mesh));
++}
++
++/// The transparency grid under a gradient that is not opaque.
++fn under(ui: &Ui, rect: Rect, colors: &[(f32, Srgba)]) {
++    if colors.iter().all(|(_, color)| color.a >= 1.0) {
++        return;
++    }
++    let side = 5.0;
++    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
++    painter.rect_filled(rect, 0.0, Color32::from_gray(204));
++    let (columns, rows) = ((rect.width() / side).ceil() as usize, (rect.height() / side).ceil() as usize);
++    for (x, y) in (0..rows).flat_map(|y| (0..columns).map(move |x| (x, y))).filter(|(x, y)| (x + y) % 2 == 1) {
++        painter.rect_filled(Rect::from_min_size(rect.min + vec2(x as f32, y as f32) * side, Vec2::splat(side)), 0.0, Color32::WHITE);
++    }
++}
 diff --git a/crates/imaging/src/ui/raw_develop/camera.rs b/crates/imaging/src/ui/raw_develop/camera.rs
 new file mode 100644
 index 0000000000..4977db50d2

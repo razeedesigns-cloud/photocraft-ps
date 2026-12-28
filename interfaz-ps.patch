@@ -568,6 +568,175 @@ index 1bb477b..5aff5b7 100644
  pub mod select_mask_ui;
  pub mod shape_dialog;
  pub(crate) mod shape_fill_ui;
+diff --git a/crates/ui-egui/src/dialogs/adjust_dialog.rs b/crates/ui-egui/src/dialogs/adjust_dialog.rs
+index 78e2b9a..438694c 100644
+--- a/crates/ui-egui/src/dialogs/adjust_dialog.rs
++++ b/crates/ui-egui/src/dialogs/adjust_dialog.rs
+@@ -850,6 +850,8 @@ pub(super) fn feed_gradient_map_reset(app: &PhotocraftApp) {
+         && let Ok(mut setup) = open.setup.lock()
+     {
+         setup.swatches = gradient_map_swatches(&app.session.tools);
++        // A pack imported, or a preset kept, while the dialog is open shows in it.
++        setup.gradients = adjust_editors::gradient_presets(app);
+     }
+ }
+ 
+@@ -984,6 +986,7 @@ fn answer_asks(app: &mut PhotocraftApp, id: DialogId) {
+                 }
+             }
+             AdjustAsk::ImportGradients => crate::preset_files_ui::import_gradients_dialog(app),
++            AdjustAsk::NewGradient { name, stops } => adjust_editors::new_gradient_preset(app, &name, &stops),
+             AdjustAsk::CurvesPreset(row) => {
+                 let r = curves_preset_ask(app, id, row);
+                 preset_report(app, r);
+diff --git a/crates/ui-egui/src/dialogs/adjust_editors.rs b/crates/ui-egui/src/dialogs/adjust_editors.rs
+index 3de29be..1561268 100644
+--- a/crates/ui-egui/src/dialogs/adjust_editors.rs
++++ b/crates/ui-egui/src/dialogs/adjust_editors.rs
+@@ -14,7 +14,7 @@ use photocraft_engine::presets::PresetsExt;
+ use std::sync::Arc;
+ 
+ use craft::behavior::{EditEvent, EditEvents, IconId, Mixed};
+-use craft::color_ui::ui::gradient::{ColorStop, GradientStops};
++use craft::color_ui::ui::gradient::{ColorStop, GradientStops, OpacityStop};
+ use craft::draw::ui::gradient::{GradientGroup, GradientItem, GradientMap, GradientMapEditor, GradientMapOutput};
+ use craft::imaging::ui::adjust::{
+     AdjustDialogCx, AdjustField, AdjustSliders, AdjustWords, BlackWhite, BrightnessContrast, BrightnessContrastEditor, ChannelMixer, ChannelMixerEditor,
+@@ -174,6 +174,13 @@ pub enum AdjustAsk {
+     Auto,
+     /// Gradient Map's Import .GRD: the host opens its file dialog; the value is unchanged.
+     ImportGradients,
++    /// The Gradient Editor's New: the host keeps the gradient as a preset ([`new_gradient_preset`]).
++    NewGradient {
++        /// The preset's name.
++        name: String,
++        /// The gradient.
++        stops: GradientStops,
++    },
+     /// A colour well was clicked: the host opens the colour picker with the request and writes the answer with
+     /// [`answer_color`].
+     PickColor(ColorRequest),
+@@ -467,7 +474,8 @@ fn show(kind: &str, setup: &EditorSetup, ui: &mut Ui, value: &mut AdjustValue, c
+             lifted(out.events, |level| AdjustValue::Threshold { level })
+         }
+         ("gradientMap", AdjustValue::GradientMap { value }) => {
+-            let GradientMapOutput { event, color_requested, import, .. } = GradientMapEditor::new("Gradient Map", &*value).presets(&setup.gradients).show(ui);
++            let GradientMapOutput { event, color_requested, import, new_preset, .. } =
++                GradientMapEditor::new("Gradient Map", &*value).presets(&setup.gradients).show(ui);
+             let mut edit = EditEvents::new();
+             if let Some(event) = event {
+                 // The editor reports the edit; it does not write the value.
+@@ -476,6 +484,8 @@ fn show(kind: &str, setup: &EditorSetup, ui: &mut Ui, value: &mut AdjustValue, c
+             }
+             let ask = if import {
+                 Some(AdjustAsk::ImportGradients)
++            } else if let Some(name) = new_preset {
++                Some(AdjustAsk::NewGradient { name, stops: value.stops.clone() })
+             } else {
+                 color_requested.map(|stop| {
+                     let mut request = ColorRequest::new(format!("{GRADIENT_STOP_KEY}{}", stop.index), stop.request.color);
+@@ -597,7 +607,23 @@ pub fn swatches(app: &PhotocraftApp) -> [[f32; 3]; 2] {
+     [c(app.session.tools.foreground), c(app.session.tools.background)]
+ }
+ 
+-/// The session's gradient presets as the Gradient Map picker takes them: colour stops only, the Foreground and
++/// Keeps `stops` as a gradient preset called `name` in the user's own folder.
++pub(crate) fn new_gradient_preset(app: &mut PhotocraftApp, name: &str, stops: &GradientStops) {
++    let stops: Vec<Value> = stops
++        .color
++        .iter()
++        .map(|stop| {
++            let [r, g, b] = [stop.color.r, stop.color.g, stop.color.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
++            json!([stop.location, format!("#{r:02x}{g:02x}{b:02x}")])
++        })
++        .collect();
++    if let Err(error) = app.run("gradient.presets.new", json!({"name": name, "group": tl!("My Gradients"), "stops": stops})) {
++        app.ui.status = error;
++        app.ui.status_error = true;
++    }
++}
++
++/// The session's gradient presets as the gradient editors list them, the Foreground and
+ /// Background stops resolved to the current swatches. Converted once when the dialog opens.
+ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
+     let [foreground, background] = swatches(app);
+@@ -606,10 +632,15 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
+         StopColor::Background => background,
+         StopColor::Rgb(rgb) => *rgb,
+     };
+-    app.session
+-        .presets()
+-        .gradients
+-        .iter()
++    // The user's own packs come first, the newest on top, then the folders the program comes with.
++    static BUILT_IN: std::sync::LazyLock<Vec<String>> =
++        std::sync::LazyLock::new(|| photocraft_engine::presets::gradients::builtin().into_iter().map(|group| group.name).collect());
++    let presets = app.session.presets();
++    let (built_in, own): (Vec<_>, Vec<_>) = presets.gradients.iter().partition(|group| BUILT_IN.contains(&group.name));
++    own.into_iter()
++        .rev()
++        .chain(built_in)
++        .filter(|group| !group.items.is_empty())
+         .map(|group| {
+             let items = group
+                 .items
+@@ -619,7 +650,8 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
+                         let [r, g, b] = resolved(color);
+                         ColorStop::new(*at, Srgba::rgb(r, g, b))
+                     });
+-                    GradientItem::new(preset.name.clone(), GradientStops::new(stops.collect()))
++                    let opacity = preset.opacity.iter().map(|&(at, opacity)| OpacityStop::new(at, opacity)).collect();
++                    GradientItem::new(preset.name.clone(), GradientStops::with_opacity(stops.collect(), opacity))
+                 })
+                 .collect();
+             GradientGroup::new(group.name.clone(), items)
+diff --git a/crates/ui-egui/src/dialogs/adjust_editors/session.rs b/crates/ui-egui/src/dialogs/adjust_editors/session.rs
+index acb52f2..baf3051 100644
+--- a/crates/ui-egui/src/dialogs/adjust_editors/session.rs
++++ b/crates/ui-egui/src/dialogs/adjust_editors/session.rs
+@@ -275,6 +275,7 @@ pub fn layer_editor(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId, adj
+             Err(err) => app.ui.status = err,
+         },
+         Some(AdjustAsk::ImportGradients) => crate::preset_files_ui::import_gradients_dialog(app),
++        Some(AdjustAsk::NewGradient { name, stops }) => super::new_gradient_preset(app, &name, &stops),
+         Some(AdjustAsk::WhiteBalance(on)) => crate::layer_picker::arm_white_balance(app, id, on),
+         Some(AdjustAsk::PickColor(request)) if record.pick.is_none() => {
+             let (key, opened) = (request.key.clone(), request.color);
+diff --git a/crates/ui-egui/src/dialogs/adjust_editors/values.rs b/crates/ui-egui/src/dialogs/adjust_editors/values.rs
+index 4da0cae..aecac63 100644
+--- a/crates/ui-egui/src/dialogs/adjust_editors/values.rs
++++ b/crates/ui-egui/src/dialogs/adjust_editors/values.rs
+@@ -420,7 +420,10 @@ fn read_gradient_map(v: &Value) -> GradientMap {
+         stops = vec![ColorStop::new(0.0, Srgba::BLACK), ColorStop::new(1.0, Srgba::WHITE)];
+     }
+     stops.sort_by(|a, b| a.location.total_cmp(&b.location));
+-    GradientMap::new(GradientStops::new(stops), flag(v, "reverse", false), flag(v, "dither", false))
++    // A map without a gradient of its own mixes its stops as Classic with no smoothing.
++    let method = source.and_then(|s| s.get("method")).and_then(Value::as_str).unwrap_or("classic");
++    let smoothness = source.and_then(|s| s.get("smoothness")).and_then(Value::as_f64).unwrap_or(0.0) as f32;
++    GradientMap::new(GradientStops::new(stops), flag(v, "reverse", false), flag(v, "dither", false)).mixed_by(method, smoothness)
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+@@ -634,11 +637,18 @@ fn write_gradient_map(out: &mut Map<String, Value>, map: &GradientMap) {
+     let mut stops: Vec<&ColorStop> = map.stops.color.iter().collect();
+     stops.sort_by(|a, b| a.location.total_cmp(&b.location));
+     let written: Vec<Value> = stops.iter().map(|s| json!([(s.location * 1000.0).round() / 1000.0, hex(s.color)])).collect();
++    let method = if map.method.is_empty() { "classic" } else { map.method.as_str() };
++    // The mixing method and the smoothness belong to a gradient of the map's own, which it gets once either is set.
++    if !out.get("source").is_some_and(Value::is_object) && (method != "classic" || map.smoothness > 0.0) {
++        out.insert("source".into(), json!({}));
++    }
+     match out.get_mut("source").and_then(Value::as_object_mut) {
+         Some(source) => {
+             // The engine accepts midpoints in 0.05..=0.95, one per segment.
+             let mids: Vec<f32> = stops.iter().take(stops.len().saturating_sub(1)).map(|s| s.midpoint.clamp(0.05, 0.95)).collect();
+             source.insert("midpoints".into(), json!(mids));
++            source.insert("method".into(), json!(method));
++            source.insert("smoothness".into(), json!((f64::from(map.smoothness) * 1000.0).round() / 1000.0));
+             source.insert("stops".into(), Value::Array(written));
+         }
+         None => {
 diff --git a/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs b/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
 index 24c83c4..ad1f105 100644
 --- a/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
@@ -1071,17 +1240,23 @@ index 0000000..a378d8b
 +    }
 +}
 diff --git a/crates/ui-egui/src/panels/brand.rs b/crates/ui-egui/src/panels/brand.rs
-index 0686a1e..278f805 100644
+index 0686a1e..43ab8c6 100644
 --- a/crates/ui-egui/src/panels/brand.rs
 +++ b/crates/ui-egui/src/panels/brand.rs
-@@ -7,15 +7,26 @@ use craft::ui::display::Picture;
+@@ -3,19 +3,31 @@
+ //! icon's rounded corners; the framework `Picture` stores the decoded image once and draws it at the
+ //! title bar's icon size.
+ 
+-use craft::ui::display::Picture;
++use craft::ui::contract::Props as _;
++use craft::ui::display::{Picture, PictureSize};
  use egui::Color32;
  use photocraft_codecs::{ChannelLayout, SampleType};
  
 -/// 128 px: sharp at 20 pt on a 3× display.
 -const ICON_PNG: &[u8] = include_bytes!("../../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.photocraft.png");
-+/// 32 px for 16 pt: the picture is drawn with no smaller copies, so a large one would lose its thin lines.
-+const ICON_PNG: &[u8] = include_bytes!("../../../../assets/app-icon/marca-32.png");
++/// The name of the program, white on clear, at the size the bar shows it: one texel to a pixel, so its letters stay sharp.
++const ICON_PNG: &[u8] = include_bytes!("../../../../assets/app-icon/marca-barra.png");
 +
 +/// The larger mark in the Home page's header: 72 px for 36 pt.
 +const HOME_PNG: &[u8] = include_bytes!("../../../../assets/app-icon/marca-72.png");
@@ -1104,17 +1279,21 @@ index 0686a1e..278f805 100644
      match rgba {
          Some(img) if img.data().len() == img.width() as usize * img.height() as usize * 4 => {
              egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.data())
-@@ -29,16 +40,21 @@ pub(crate) fn mark() -> Picture<'static> {
-     Picture::new("", KEY, &decode)
- }
+@@ -26,7 +38,12 @@ fn decode() -> egui::ColorImage {
  
+ /// The brand mark as a decorative picture: the empty label keeps a screen reader from announcing it.
+ pub(crate) fn mark() -> Picture<'static> {
+-    Picture::new("", KEY, &decode)
++    Picture::new("", KEY, &decode).extent(PictureSize::DevicePixels).checker(false)
++}
++
 +/// The mark of the Home page's header.
 +pub(crate) fn home_mark() -> Picture<'static> {
 +    Picture::new("", KEY ^ 1, &decode_home)
-+}
-+
+ }
+ 
  #[cfg(test)]
- mod tests {
+@@ -34,11 +51,11 @@ mod tests {
      use super::*;
  
      #[test]
@@ -1211,6 +1390,19 @@ index c7d24ba..c932967 100644
 +    let Some(kind) = picked else { return };
      let _ = app.run(&format!("layer.newAdjustmentLayer.{}", kind.key()), json!({}));
  }
+diff --git a/crates/ui-egui/src/panels/registry.rs b/crates/ui-egui/src/panels/registry.rs
+index 8671b37..7517012 100644
+--- a/crates/ui-egui/src/panels/registry.rs
++++ b/crates/ui-egui/src/panels/registry.rs
+@@ -235,7 +235,7 @@ pub(crate) static PANELS: &[PanelEntry] = &[
+     // The Timeline docks below the canvas; it lays out its own tracks.
+     panel("timeline", || tl!("Timeline").to_string(), "split_horizontal", LEAST, super::timeline_ui::body),
+     floating("modifierKeys", || tl!("Modifier Keys").to_string(), "keyboard", [240.0, 140.0], |app, ui| scrolled(app, ui, crate::modifier_keys::panel)),
+-    floating("gradientEditor", || tl!("Gradient Editor").to_string(), "blend", [520.0, 440.0], |app, ui| scrolled(app, ui, crate::gradient_ui::editor::show)),
++    floating("gradientEditor", || tl!("Gradient Editor").to_string(), "blend", [520.0, 560.0], |app, ui| scrolled(app, ui, crate::gradient_ui::editor::show)),
+     floating("measurementLog", || tl!("Measurement Log").to_string(), "ruler", [620.0, 320.0], crate::tools::analysis::log_panel::body),
+     floating("notes", || tl!("Notes").to_string(), "square_plus", [260.0, 300.0], |app, ui| scrolled(app, ui, crate::tools::analysis::notes_panel::body)),
+ ];
 diff --git a/crates/ui-egui/src/panels/smart_ui.rs b/crates/ui-egui/src/panels/smart_ui.rs
 index 93a6132..034c7c7 100644
 --- a/crates/ui-egui/src/panels/smart_ui.rs
@@ -1330,3 +1522,56 @@ index d3d4fcb..003ccf1 100644
              });
          });
      }
+diff --git a/crates/ui-egui/src/tools/gradient_ui/editor.rs b/crates/ui-egui/src/tools/gradient_ui/editor.rs
+index 8b06088..1224aa0 100644
+--- a/crates/ui-egui/src/tools/gradient_ui/editor.rs
++++ b/crates/ui-egui/src/tools/gradient_ui/editor.rs
+@@ -5,6 +5,7 @@ use craft::behavior::EditEvent;
+ use photocraft_engine::presets::PresetsExt;
+ // The stop bar is craft-color's.
+ use craft::color_ui::ui::gradient::{GradientEditor, StopRef, StopRows, StopRules};
++use craft::draw::ui::gradient::{GradientRef, preset_grid};
+ use craft::ui::buttons::Button;
+ use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+ use craft::ui::display::{Shade, Text};
+@@ -18,6 +19,7 @@ use crate::{PhotocraftApp, color_picker_ui, panel_docking};
+ /// The panel body: the selected gradient fill layer's rows, else the tool gradient's stop bar with Save As Preset and
+ /// the Gradients panel.
+ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
++    presets(app, ui);
+     if let Some(layer) = selected_gradient(app) {
+         properties_panel::show(app, ui, &layer);
+         return;
+@@ -35,6 +37,32 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+     });
+ }
+ 
++/// The presets in their folders, as the reference application's Gradient Editor lists them first, and Import. A click
++/// takes the gradient for the Gradient tool, and for the selected gradient fill layer.
++fn presets(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
++    let groups = crate::dialogs::adjust_editors::gradient_presets(app);
++    let name = &app.session.presets().gradient.name;
++    let selected =
++        groups.iter().enumerate().find_map(|(group, g)| g.items.iter().position(|item| item.name == *name).map(|item| GradientRef::item(group, item)));
++    let width = ui.available_width();
++    let width = if width.is_finite() { width.max(120.0) } else { 480.0 };
++    if let Some(GradientRef::Item { group, item, .. }) = preset_grid(ui, &groups, selected, egui::vec2(width, PRESETS_HEIGHT)) {
++        let picked = json!({"preset": groups[group].items[item].name, "group": groups[group].name});
++        app.gradient.preset = None;
++        if let Err(error) = app.run("gradient.presets.select", picked) {
++            app.ui.status = error;
++            app.ui.status_error = true;
++        }
++    }
++    let import = Button::new(tl!("Import…")).tooltip(Label::from(tl!("Adds the gradients of a .grd file").to_string())).show(ui);
++    if import.clicked() {
++        crate::preset_files_ui::import_gradients_dialog(app);
++    }
++}
++
++/// How tall the list of presets is.
++const PRESETS_HEIGHT: f32 = 200.0;
++
+ /// The stop bar of the Gradient tool's current gradient. An edit is one `gradient.presets.stop {action: "set"}` on
+ /// commit (no document step); a drag in progress shows through `LiveGradient::preset` and is dropped on cancel. A second
+ /// pass in one frame gets no pointer input, so its editor reports no event and applies nothing again.

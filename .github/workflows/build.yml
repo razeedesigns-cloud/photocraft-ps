@@ -29,7 +29,7 @@ jobs:
           cp ../mod/iconos/exe.ico assets/app-icon/photocraft.ico
           cp ../mod/iconos/barra-256.png assets/app-icon/hicolor/256x256/apps/ai.storyteller.photocraft.png
           cp ../mod/iconos/barra-128.png assets/app-icon/hicolor/128x128/apps/ai.storyteller.photocraft.png
-          cp ../mod/iconos/marca-32.png ../mod/iconos/marca-72.png assets/app-icon/
+          cp ../mod/iconos/marca-barra.png ../mod/iconos/marca-72.png assets/app-icon/
           test "$(git status --short assets | wc -l)" = 5
           git clone https://github.com/storytold/craft-i18n ../i18n
           git -C ../i18n checkout "$(cat craft-i18n.rev)"
