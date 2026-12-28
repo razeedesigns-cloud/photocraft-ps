@@ -109,7 +109,7 @@ g32 = ctypes.windll.gdi32
 for f in (u32.GetDC, g32.CreateCompatibleDC, g32.CreateCompatibleBitmap, g32.SelectObject): f.restype = ctypes.c_void_p
 P = ctypes.c_void_p
 def puntero():
-    ci = CI(); ci.n = ctypes.sizeof(CI); u32.GetCursorInfo(ctypes.byref(ci)); return ci.c
+    ci = CI(); ci.n = ctypes.sizeof(CI); u32.GetCursorInfo(ctypes.byref(ci)); puntero.f = ci.f; return ci.c
 def dibujar_puntero(cual, nombre):
     dc = u32.GetDC(None); m = g32.CreateCompatibleDC(P(dc)); L = 64; bmp = g32.CreateCompatibleBitmap(P(dc), L, L); g32.SelectObject(P(m), P(bmp))
     g32.PatBlt(P(m), 0, 0, L, L, 0x00FF0062 if False else 0x00000042); fondo = g32.GetStockObject; fondo.restype = P
@@ -122,12 +122,14 @@ def dibujar_puntero(cual, nombre):
 def retrato(w=600, h=900):
     im = Image.blend(Image.radial_gradient('L').resize((w, h)), Image.effect_mandelbrot((w, h), (-2.0, -1.6, 1.0, 1.6), 60), .4); im = Image.merge('RGB', (im, Image.eval(im, lambda v: v * 3 // 4), Image.eval(im, lambda v: 255 - v)))
     p = pathlib.Path('retrato.png').resolve(); im.save(p); return str(p)
+def mover(x, y):
+    u32.mouse_event(0x8001, int(x * 65536 / u32.GetSystemMetrics(0)) + 20, int(y * 65536 / u32.GetSystemMetrics(1)) + 20, 0, 0)
 def recorrer(x, y0, y1, pre):
     vistos = {}
-    for y in range(y0, y1, 3):
-        u32.SetCursorPos(x, y); time.sleep(.35); k = puntero()
+    for y in range(y0, y1, 4):
+        mover(x, y); time.sleep(.6); k = puntero()
         if k and k not in vistos: vistos[k] = y; dibujar_puntero(k, f'{pre}-{len(vistos)}-y{y}')
-    print('RECORRIDO', pre, vistos, flush=True); return vistos
+    print('RECORRIDO', pre, vistos, 'estado', puntero.f, flush=True); return vistos
 d = App(7905, retrato()); time.sleep(2)
 def hacer(cmd, **p): r = d.pedir('engine.execute', command=cmd, params=p); time.sleep(.6); return r
 hacer('layer.duplicate'); hacer('layer.smartObjects.convertToSmartObject'); hacer('filter.blur.gaussianBlur', radius=3)
@@ -135,10 +137,8 @@ hacer('layer.new.layer'); hacer('layer.createClippingMask')
 hacer('layer.newAdjustmentLayer.curves'); hacer('layer.createClippingMask')
 hacer('layer.newAdjustmentLayer.exposure', exposure=0.4); hacer('layer.createClippingMask'); time.sleep(3)
 d.foto('50-capas'); hv = ventana('RZ Studio')[0] or ventana('retrato')[0]; print('ventana', hv, flush=True)
-if hv: u32.SetForegroundWindow(P(hv)); time.sleep(1)
-recorrer(330, 190, 420, '51-puntero-sin-alt')
-u32.keybd_event(0x12, 0x38, 0, 0); time.sleep(.5)
-vistos = recorrer(330, 190, 760, '52-puntero-alt'); d.foto('53-con-alt'); u32.keybd_event(0x12, 0x38, 2, 0); time.sleep(.5); d.tecla('Escape')
+def acomodar(h, w=1920, a=1040): u32.SetWindowPos(P(h), None, 0, 0, w, a, 4); u32.SetForegroundWindow(P(h)); time.sleep(4)
+if hv: acomodar(hv); d.foto('50-capas')
 r = hacer('type.create', x=60, y=460, text='Zona Vibes', size=90, color='#ffffff'); time.sleep(2); d.foto('54-texto')
 d.pedir('ui.menu.invoke', id='type.warpText'); time.sleep(3); dl = d.dialogos(); d.foto('55-warp-abierto')
 ajustar(d, {'style': 'arcLower', 'bend': 35}); time.sleep(4); d.foto('56-warp-arc-lower')
@@ -152,6 +152,10 @@ if hw:
 di = (d.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]
 d.pedir('ui.dialog.confirm', dialog=str(di.get('dialog') or di.get('id'))); time.sleep(3); quedan = d.dialogos(); d.foto('60-warp-aplicado')
 assert not quedan, 'Warp Text no se cerro'
+if hv:
+    recorrer(330, 200, 300, '51-puntero-sin-alt')
+    u32.keybd_event(0x12, 0x38, 0, 0); time.sleep(.5)
+    recorrer(330, 264, 312, '52-puntero-soltar'); recorrer(330, 430, 480, '53-puntero-recortar'); d.foto('54-con-alt'); u32.keybd_event(0x12, 0x38, 2, 0)
 d.cerrar()
 
 # Las secciones, en una ventana chica y con pausas largas: esta maquina dibuja sin placa de video.
