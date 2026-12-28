@@ -31,10 +31,22 @@ class App:
         print('   dialogos:', json.dumps(r.get('dialogs'))[:200]); return r.get('dialogs')
     def cerrar(self): self.p.kill(); time.sleep(2)
 
+def nuevo(a):
+    r = a.pedir('ui.inspect')['result']; print('   rects:', json.dumps(r.get('rects'))[:600]); return r
 a = App(7901)
-a.foto('1-inicio'); a.clic(58, 146); ok = bool(a.dialogos()); a.foto('2-new-file')
-a.clic(702, 178); a.foto('3-mobile'); a.clic(506, 178); a.clic(700, 300); a.foto('4-photo-elegida')
-a.tecla('Escape'); a.clic(1887, 60); a.foto('5-lupa'); a.cerrar()
+a.foto('1-inicio'); a.pedir('engine.execute' if False else 'ui.key', key='n', command=True); time.sleep(3)
+r = nuevo(a); ok = bool(r.get('dialogs')); a.foto('2-dialogo')
+def caja(r):
+    for k, v in (r.get('rects') or {}).items():
+        n = v if isinstance(v, list) else [v.get(c) for c in ('x', 'y', 'width', 'height')] if isinstance(v, dict) else None
+        if n and n[2] and n[2] > 800 and 'canvas' not in k: return n
+c = caja(r); print('caja', c)
+x, y = (c[0], c[1]) if c else (255, 81)
+for i, (n, dx, dy) in enumerate([('photo', 132, 52), ('tarjeta', 330, 160), ('mobile', 327, 52), ('print', 168, 52), ('tarjeta2', 125, 160), ('cerrar', 1112, 751)]):
+    a.clic(x + dx, y + dy); a.foto(f'{3 + i}-{n}')
+print('despues de cerrar:', a.dialogos())
+a.pedir('ui.click', x=58, y=146); time.sleep(3); a.foto('9-new-file'); a.tecla('Escape'); a.foto('10-escape'); print('tras escape:', a.dialogos()); a.cerrar()
+sys.exit(0)
 b = App(7902, str(pathlib.Path('iconos/barra-256.png').resolve()))
 b.foto('6-abierto')
 b.pedir('ui.move', x=19, y=45); b.foto('7-encima')
