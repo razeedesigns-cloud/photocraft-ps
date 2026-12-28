@@ -145,13 +145,14 @@ def listo(seg=20):
 r = hacer('type.create', x=60, y=460, text='Zona Vibes', size=90, color='#ffffff'); listo(); d.foto('54-texto')
 d.pedir('ui.menu.invoke', id='type.warpText'); listo(30); dl = d.dialogos(); d.foto('55-warp-abierto')
 ajustar(d, {'style': 'arcLower', 'bend': 35}); listo(); d.foto('56-warp-arc-lower')
-hw = ventana('Warp Text')[0]; print('ventana warp:', hw, cliente(hw) if hw else None, flush=True)
-if hw:
-    x0, y0, w, al = cliente(hw); u32.SetForegroundWindow(P(hw)); time.sleep(1)
-    raton(x0 + 16 + 17 + 102, y0 + 16 + 84 + 47 + 26, x0 + 16 + 17 + 150); listo(); d.dialogos(); d.foto('57-warp-arrastre')
-    raton(x0 + 16 + 140, y0 + 16 + 9); listo(); d.foto('58-warp-lista'); tecla_so(0x1B)
-    for i, e in enumerate(('flag', 'fisheye', 'twist')): ajustar(d, {'style': e, 'bend': 50, 'horizontalDistortion': 0}); listo(12); d.foto(f'59-warp-{e}')
-    ajustar(d, {'style': 'arch', 'bend': 40}); time.sleep(2)
+rs = d.pedir('ui.inspect')['result'].get('rects') or {}; print('RECTS', rs, flush=True)
+caja_w = next((v for k, v in rs.items() if 'canvas' not in k), None)
+if caja_w:
+    x0, y0 = caja_w[0] + 16, caja_w[1] + 62
+    raton(x0 + 17 + 102, y0 + 87 + 47 + 26, x0 + 17 + 150); listo(); d.dialogos(); d.foto('57-warp-arrastre')
+    raton(x0 + 140, y0 + 12); listo(); d.foto('58-warp-lista'); d.tecla('Escape')
+    for e in ('flag', 'fisheye', 'twist'): ajustar(d, {'style': e, 'bend': 50, 'horizontalDistortion': 0}); listo(16); d.foto(f'59-warp-{e}')
+    ajustar(d, {'style': 'arch', 'bend': 40}); listo(8)
 di = (d.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]
 d.pedir('ui.dialog.confirm', dialog=str(di.get('dialog') or di.get('id'))); listo(); quedan = d.dialogos(); d.foto('60-warp-aplicado')
 assert not quedan, 'Warp Text no se cerro'

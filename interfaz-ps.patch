@@ -121,15 +121,17 @@ index fd95a32..10d3915 100644
      if result.is_err() && !renderer_error {
          // This failure supplies no new graphics-crash evidence: clear the marker, or put back a
 diff --git a/crates/ui-egui/src/app/framework.rs b/crates/ui-egui/src/app/framework.rs
-index d5508dd..d4f9cfa 100644
+index d5508dd..d492b4b 100644
 --- a/crates/ui-egui/src/app/framework.rs
 +++ b/crates/ui-egui/src/app/framework.rs
-@@ -306,6 +306,8 @@ fn base_root() -> RootEnv {
+@@ -306,6 +306,10 @@ fn base_root() -> RootEnv {
      root.values.set(craft::ui::contract::MoveBandCursor::Arrow);
      // File > New's preset cards: line-art sheets on flat cards, a clipboard on the Clipboard card (#18413).
      root.values.set(craft::ui::patterns::form_dialogs::PresetCardLook::Glyph);
 +    // The buttons at the foot of a dialog have round ends, the accepting one blue.
 +    root.values.set(craft::ui::sections::DialogButtonLook::Pill);
++    // A dialog never darkens the window behind it, so the picture it changes shows in its true colours.
++    root.values.set(craft::ui::style::ModalBackdrop::Clear);
      // On Windows tool pointers come as a 1x bitmap below 150 % display scaling and a 2x one from 150 %; brush tips keep
      // the canvas scale (#19624).
      root.values.set(craft::ui::runtime::cursor::WindowsToolCursorScale::OneOrTwo);
@@ -732,7 +734,7 @@ index 7ccf56e..5ce8d12 100644
      }
      p
 diff --git a/crates/ui-egui/src/dialogs/filter_dialog.rs b/crates/ui-egui/src/dialogs/filter_dialog.rs
-index a0e4af0..83ef997 100644
+index a0e4af0..403dde7 100644
 --- a/crates/ui-egui/src/dialogs/filter_dialog.rs
 +++ b/crates/ui-egui/src/dialogs/filter_dialog.rs
 @@ -460,6 +460,10 @@ pub(crate) fn params(app: &mut PhotocraftApp, command: &str, spec: &str) -> Vec<
@@ -746,7 +748,15 @@ index a0e4af0..83ef997 100644
      // Auto-Align Layers: the Projection and Lens Correction groups and the text block (#14196).
      if command == super::auto_align_ui::COMMAND {
          list = super::auto_align_ui::params(app);
-@@ -763,6 +767,13 @@ fn builder(
+@@ -738,6 +742,7 @@ fn builder(
+     preview: bool,
+ ) -> impl for<'b> Fn(&'b mut DialogFields) -> ParamDialog<'b> + Send + 'static {
+     let key = command.to_owned();
++    let corner = app.last_canvas_rect.right_bottom() - egui::vec2(24.0, 24.0);
+     let canvas = app.session.active_index().map(|idx| crate::canvas::document_display::CanvasHost::primary(app, idx).canvas_id());
+     // The rows with the installed profiles listed at open, and the Profiles folder change they list. This runs every
+     // frame, so the folder is scanned again only after Load… (or another import) changed it.
+@@ -763,6 +768,16 @@ fn builder(
              // Alt keeps Rotate Canvas's and Auto-Align's Cancel a Cancel, as in the reference application (#14462, #14196).
              .alt_resets(key != super::rotate_canvas_ui::COMMAND && key != super::auto_align_ui::COMMAND)
              .alert_title(tl!("PhotoCraft"));
@@ -755,7 +765,10 @@ index a0e4af0..83ef997 100644
 +            dialog = dialog.always_previews(true).env(|values| {
 +                values.set(craft::ui::text::NumberLook::Inline);
 +            });
-+            dialog = dialog.shaped(|dialog| dialog.button_place(craft::ui::dialog::ButtonPlace::Side));
++            // It opens at the corner of the canvas, clear of the type it bends.
++            let corner = corner;
++            dialog =
++                dialog.shaped(move |dialog| dialog.button_place(craft::ui::dialog::ButtonPlace::Side).snug().first_place(corner, egui::Align2::RIGHT_BOTTOM));
 +        }
          if key == "edit.definePattern" {
              dialog = dialog.shaped(|dialog| dialog.button_place(craft::ui::dialog::ButtonPlace::Side));
@@ -783,7 +796,7 @@ index ec66502..7ad76c7 100644
          if let Some(size) = clipboard {
 diff --git a/crates/ui-egui/src/dialogs/warp_text_ui.rs b/crates/ui-egui/src/dialogs/warp_text_ui.rs
 new file mode 100644
-index 0000000..e6fa4cf
+index 0000000..a378d8b
 --- /dev/null
 +++ b/crates/ui-egui/src/dialogs/warp_text_ui.rs
 @@ -0,0 +1,270 @@
@@ -809,16 +822,16 @@ index 0000000..e6fa4cf
 +pub const COMMAND: &str = "type.warpText";
 +
 +/// The form's size: the frame, with room above it for the half of the Style list that stands over its top line.
-+const SIZE: Vec2 = vec2(254.0, 219.0);
++const SIZE: Vec2 = vec2(254.0, 222.0);
 +/// The frame's top line, broken where the Style list stands on it.
-+const FRAME_TOP: f32 = 8.0;
++const FRAME_TOP: f32 = 12.0;
 +/// The Style list on the frame's top line, between its caption and the line's other half.
 +const STYLE: [f32; 2] = [66.0, 209.0];
 +/// The centre of each orientation's mark, and their line.
 +const ORIENTATION: [(&str, f32); 2] = [("horizontal", 45.0), ("vertical", 146.0)];
-+const ORIENTATION_Y: f32 = 49.0;
++const ORIENTATION_Y: f32 = 52.0;
 +/// The three percentages: the first one's line, and the way to the next.
-+const FIRST: f32 = 84.0;
++const FIRST: f32 = 87.0;
 +const PITCH: f32 = 47.0;
 +/// The number box and the slider under it.
 +const BOX: [f32; 2] = [182.0, 224.0];

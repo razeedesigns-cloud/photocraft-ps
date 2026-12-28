@@ -3143,7 +3143,7 @@ index 15f17cf223..2f0a8369a3 100644
  pub use reset_mark::ResetMark;
  pub use rule::{RectSide, Rule, RuleKind};
 diff --git a/crates/ui-contract/src/primitives/pointer_art.rs b/crates/ui-contract/src/primitives/pointer_art.rs
-index c16e1dbd22..b1e26b9d5c 100644
+index c16e1dbd22..92610416b3 100644
 --- a/crates/ui-contract/src/primitives/pointer_art.rs
 +++ b/crates/ui-contract/src/primitives/pointer_art.rs
 @@ -13,7 +13,7 @@ use crate::style::Ink;
@@ -3163,7 +3163,7 @@ index c16e1dbd22..b1e26b9d5c 100644
          PaintedCursor::Tool { icon, hotspot, badge, .. } => {
              let side = if monochrome { ICON_UNITS } else { env.tokens.size.icon.md };
              let icon = SvgIcon::of(&env.tokens, env.direction, side, icon, Mirror::Auto);
-@@ -162,6 +163,41 @@ pub(crate) fn pointer_art(env: &Env, cursor: &PaintedCursor, closed: bool, marks
+@@ -162,6 +163,43 @@ pub(crate) fn pointer_art(env: &Env, cursor: &PaintedCursor, closed: bool, marks
      pen.art.into_inner()
  }
  
@@ -3181,6 +3181,8 @@ index c16e1dbd22..b1e26b9d5c 100644
 +/// Provenance: our own drawing, made here from lines, a triangle and a square.
 +fn clip_pointer(pen: &Pen, release: bool) {
 +    let (ink, paper) = (Color32::BLACK, Color32::WHITE);
++    // The hotspot is the middle of a pixel: half a point off it, the lines lie on whole ones.
++    let v = |[x, y]: [f32; 2]| Vec2::new(x + 0.5, y + 0.5);
 +    for (grow, color) in [(1.0, paper), (0.0, ink)] {
 +        let line = Stroke::new(2.0 + 2.0 * grow, color);
 +        pen.push(Mark::Line(v([-1.0 - grow, -11.0]), v([4.5 + grow, -11.0]), line));
@@ -3309,6 +3311,24 @@ index c59cd81af5..a194f2e002 100644
          *picked = if column {
              bar.column().show_footer(ui).picked
          } else if content.is_some() && !across {
+diff --git a/crates/ui-panels/src/dialog/modal.rs b/crates/ui-panels/src/dialog/modal.rs
+index b9a93b6324..3484a2b20d 100644
+--- a/crates/ui-panels/src/dialog/modal.rs
++++ b/crates/ui-panels/src/dialog/modal.rs
+@@ -345,6 +345,13 @@ impl<'a> Dialog<'a> {
+         self
+     }
+ 
++    /// As narrow as what it holds, with no least width of its own: a small form with its buttons beside it.
++    #[must_use]
++    pub fn snug(mut self) -> Self {
++        self.props = self.props.least_width(crate::contract::LeastWidth::DialogButton);
++        self
++    }
++
+     /// Resolves the dialog's frame, body, footer and every layer opened from it through `scope`: a prompt in an app's
+     /// brand accent.
+     #[must_use]
 diff --git a/crates/ui-panels/src/sections/footer.rs b/crates/ui-panels/src/sections/footer.rs
 index 723ab648e3..3ef3233c2f 100644
 --- a/crates/ui-panels/src/sections/footer.rs
