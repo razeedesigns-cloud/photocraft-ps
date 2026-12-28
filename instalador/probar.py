@@ -5,6 +5,25 @@ EXE = os.path.expandvars(r'%LOCALAPPDATA%\Programs\PhotoCraft PS\photocraft.exe'
 CAP = pathlib.Path('capturas').resolve(); CAP.mkdir(exist_ok=True)
 TOKEN = secrets.token_hex(32)
 
+def carga():
+    # La ventana de carga sola, con los pasos como se los manda el programa.
+    p = subprocess.Popen([str(pathlib.Path(EXE).with_name('carga.exe'))], stdin=subprocess.PIPE)
+    for i, t in enumerate(('Reading preferences\u2026', 'Loading brushes, fonts and presets\u2026')):
+        p.stdin.write((t + '\n').encode()); p.stdin.flush(); time.sleep(1.5); ImageGrab.grab().save(CAP / f'0-carga-{i}.png')
+    p.stdin.close(); t = time.time(); print('carga: sale con', p.wait(10), 'en', round(time.time() - t, 2), 's', flush=True)
+
+def arranque():
+    # El arranque de verdad: una captura cada 0,3 s hasta que la ventana de carga se va.
+    p = subprocess.Popen([EXE, '--new-instance']); t = time.time(); hubo = False
+    for i in range(40):
+        ImageGrab.grab().save(CAP / f'00-arranque-{i:02}.png'); time.sleep(.3)
+        esta = b'carga.exe' in subprocess.run(['tasklist', '/FI', 'IMAGENAME eq carga.exe'], capture_output=True).stdout
+        hubo |= esta
+        print(f'arranque {time.time() - t:.1f} s: ventana de carga {"si" if esta else "no"}', flush=True)
+        if hubo and not esta: break
+        if not hubo and i > 8: break
+    ImageGrab.grab().save(CAP / '00-arranque-fin.png'); p.kill(); time.sleep(2)
+
 class App:
     def __init__(self, puerto, *archivos):
         env = dict(os.environ, PHOTOCRAFT_CONTROL_TOKEN=TOKEN)
@@ -33,6 +52,7 @@ class App:
 
 def nuevo(a):
     r = a.pedir('ui.inspect')['result']; print('   rects:', json.dumps(r.get('rects'))[:600]); return r
+carga(); arranque()
 a = App(7901)
 a.foto('1-inicio'); a.pedir('engine.execute' if False else 'ui.key', key='n', command=True); time.sleep(3)
 r = nuevo(a); ok = bool(r.get('dialogs')); a.foto('2-dialogo')

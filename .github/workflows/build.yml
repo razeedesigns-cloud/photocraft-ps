@@ -1,7 +1,7 @@
 name: PhotoCraft PS
 on:
   push:
-    paths-ignore: ['instalador/**', '.github/workflows/instalador.yml', 'README.md']
+    paths-ignore: ['instalador/**', 'carga/**', '.github/workflows/instalador.yml', 'README.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
           PATCH="$PWD/../mod/interfaz-ps-libs.patch"
           (cd "$LIBS" && git apply --verbose "$PATCH")
           grep -q "let folder = info.kind == LayerKind::Group" "$LIBS/crates/layers/src/ui/panel/row.rs"
-          cargo check --release --locked -p photocraft-ui-egui --target x86_64-pc-windows-msvc
+          cargo check --release --locked -p photocraft --features heif --target x86_64-pc-windows-msvc
       - name: Compilar
         shell: bash
         working-directory: src

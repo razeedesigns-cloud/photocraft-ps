@@ -1,3 +1,116 @@
+diff --git a/apps/photocraft/src/loading_window.rs b/apps/photocraft/src/loading_window.rs
+new file mode 100644
+index 0000000..3fe45b9
+--- /dev/null
++++ b/apps/photocraft/src/loading_window.rs
+@@ -0,0 +1,40 @@
++//! The loading window: `carga.exe` beside the program, a small window of its own that shows while the main one is being
++//! created. Each step is a line on its standard input; closing the input dismisses it, so it also goes when this process
++//! ends early.
++
++use std::io::Write as _;
++use std::process::{ChildStdin, Command, Stdio};
++use std::sync::{Mutex, PoisonError};
++
++static INPUT: Mutex<Option<ChildStdin>> = Mutex::new(None);
++
++/// Opens the window on its first step. Nothing happens where the helper is not installed.
++pub(crate) fn open(step: &str) {
++    if !cfg!(windows) {
++        return;
++    }
++    let Some(helper) = std::env::current_exe().ok().map(|exe| exe.with_file_name("carga.exe")).filter(|helper| helper.is_file()) else { return };
++    match Command::new(helper).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
++        Ok(mut child) => {
++            *INPUT.lock().unwrap_or_else(PoisonError::into_inner) = child.stdin.take();
++            say(step);
++        }
++        Err(error) => log::warn!("the loading window did not open: {error}"),
++    }
++}
++
++/// Shows `step` in the window.
++pub(crate) fn say(step: &str) {
++    let mut input = INPUT.lock().unwrap_or_else(PoisonError::into_inner);
++    if let Some(pipe) = input.as_mut()
++        && writeln!(pipe, "{step}").and_then(|()| pipe.flush()).is_err()
++    {
++        // The user clicked it away.
++        *input = None;
++    }
++}
++
++/// Dismisses the window.
++pub(crate) fn close() {
++    *INPUT.lock().unwrap_or_else(PoisonError::into_inner) = None;
++}
+diff --git a/apps/photocraft/src/main.rs b/apps/photocraft/src/main.rs
+index fd95a32..ee83e41 100644
+--- a/apps/photocraft/src/main.rs
++++ b/apps/photocraft/src/main.rs
+@@ -42,6 +42,7 @@ mod cursor;
+ mod gpu_startup;
+ mod launch_args;
+ mod launch_profile;
++mod loading_window;
+ #[cfg(target_os = "macos")]
+ mod mac_window;
+ mod process_identity;
+@@ -571,6 +572,8 @@ fn main() -> eframe::Result {
+     #[cfg(target_os = "macos")]
+     let _ = (new_instance, &launch_options);
+ 
++    loading_window::open("Reading preferences\u{2026}");
++
+     // The primary's one-time work that doesn't need the window runs while the window and the
+     // graphics device are created (#20818): opening the settings store (a second read of the
+     // file), the brush tips, interface fonts and catalogs. The window's callback takes the store.
+@@ -604,6 +607,7 @@ fn main() -> eframe::Result {
+     #[cfg(not(target_os = "linux"))]
+     let monitor = monitor_profile::detect_async();
+     // Brush presets load in the background; the app attaches them when they arrive.
++    loading_window::say("Loading brushes, fonts and presets\u{2026}");
+     let presets = services::presets_dir().map(photocraft_engine::preset_store::open_dir_async);
+     // Who draws the window frame, decided once: the viewport below and the runtime's root frame both follow it.
+     // `PHOTOCRAFT_TITLEBAR`, `PHOTOCRAFT_CAPTION_STYLE` and `PHOTOCRAFT_CAPTION_LAYOUT` are read by the decision.
+@@ -699,11 +703,13 @@ fn main() -> eframe::Result {
+         let shown = unclean_notice_shown.clone();
+         move || nightly_session::finish_once(&shared, shown.load(std::sync::atomic::Ordering::Relaxed))
+     };
++    loading_window::say("Starting the graphics processor\u{2026}");
+     let result = eframe::run_native(
+         os_window::name_for(os_window::identity()),
+         options,
+         Box::new(move |cc| {
+             created_in_callback.store(true, std::sync::atomic::Ordering::Relaxed);
++            loading_window::say("Preparing the workspace\u{2026}");
+             let automation = control.as_ref().map(|(_, _, workspace)| workspace.clone());
+             let wake = {
+                 let ctx = cc.egui_ctx.clone();
+@@ -817,6 +823,7 @@ fn main() -> eframe::Result {
+             // recovery-dialog choice may persist it (#3483).
+             let remember = gpu_startup::backend_to_remember(&plan);
+             app.on_started(move |app| {
++                loading_window::close();
+                 if let Some(s) = started_sentinel.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+                     s.finish();
+                 }
+@@ -885,6 +892,7 @@ fn main() -> eframe::Result {
+             app.services.right_button_down = tablet::right_button_service();
+             app.services.pen_end = tablet::pen_end_service();
+             // Paths on the command line (Linux/Windows file associations, `photocraft a.psd`).
++            loading_window::say(if files.is_empty() { "Opening the home screen\u{2026}" } else { "Opening files\u{2026}" });
+             app.open_paths(&files);
+             if !unreadable_paths.is_empty() {
+                 use photocraft_ui_egui::i18n;
+@@ -944,6 +952,7 @@ fn main() -> eframe::Result {
+     // Closed or failed outside graphics initialization: not a driver crash. A renderer error
+     // keeps the marker, so the next start tries a safer backend, unless there is no safer one:
+     // a failed CPU start would otherwise pin every later start to CPU.
++    loading_window::close();
+     let renderer_error = gpu_startup::keep_marker_after_run(&result);
+     if result.is_err() && !renderer_error {
+         // This failure supplies no new graphics-crash evidence: clear the marker, or put back a
 diff --git a/crates/ui-egui/src/app/framework.rs b/crates/ui-egui/src/app/framework.rs
 index d5508dd..d4f9cfa 100644
 --- a/crates/ui-egui/src/app/framework.rs

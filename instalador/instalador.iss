@@ -30,6 +30,7 @@ Name: "escritorio"; Description: "Crear un acceso directo en el escritorio"
 
 [Files]
 Source: "programa\photocraft.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "programa\carga.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\iconos\barra.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\iconos\exe.ico"; DestDir: "{app}"; DestName: "color.ico"; Flags: ignoreversion
 Source: "legal\*"; DestDir: "{app}\legal"; Flags: ignoreversion recursesubdirs
