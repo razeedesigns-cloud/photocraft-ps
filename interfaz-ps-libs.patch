@@ -177,7 +177,7 @@ index d06effe72b..5caba183df 100644
                  Some(key) => dialog.remember(key),
                  None => dialog,
 diff --git a/crates/ui-patterns/src/patterns/form_dialogs/new_document/cards.rs b/crates/ui-patterns/src/patterns/form_dialogs/new_document/cards.rs
-index ba45295506..d0c0a184ac 100644
+index ba45295506..8050d7c896 100644
 --- a/crates/ui-patterns/src/patterns/form_dialogs/new_document/cards.rs
 +++ b/crates/ui-patterns/src/patterns/form_dialogs/new_document/cards.rs
 @@ -13,7 +13,7 @@ use crate::runtime::env::{Env, EnvValue, Label, UnitKind};
@@ -201,6 +201,15 @@ index ba45295506..d0c0a184ac 100644
      );
      for event in strip.response.events {
          if let CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } = event
+@@ -211,7 +214,7 @@ pub(super) fn show<S: DocumentSettings>(ui: &mut Ui, session: &Session<S>, value
+                 PresetCardLook::Page | PresetCardLook::Glyph => CardText::Page,
+                 PresetCardLook::PageTile => CardText::PageTile,
+             })
+-            .column_rule(ColumnRule::FillRow)
++            .column_rule(ColumnRule::Exactly(RECENT_COLUMNS))
+             // Square pictures fill their cards: a grid whose every card paints its own picture takes their aspect.
+             .aspect(if read.pictures.is_some() && !cards.is_empty() && cards.iter().all(|card| card.picture.is_some()) { 1.0 } else { 2.0 });
+         if look == PresetCardLook::Glyph {
 @@ -464,10 +467,9 @@ fn tile_of<'p, S: DocumentSettings>(card: &DocumentCard<S>, look: PresetCardLook
              }
              PresetCardLook::Page | PresetCardLook::PageTile => tile.page(page.0, page.1),
@@ -397,6 +406,35 @@ index 0000000000..7728993a5d
 +    "text.on_strong": "#ffffff"
 +  }
 +}
+diff --git a/crates/ui-shell/src/shell/start.rs b/crates/ui-shell/src/shell/start.rs
+index 1b4f301db6..ecabae810c 100644
+--- a/crates/ui-shell/src/shell/start.rs
++++ b/crates/ui-shell/src/shell/start.rs
+@@ -20,12 +20,12 @@ use crate::list::{List, ListRow, RowEvent, ThumbAspect, TrailingFace, TrailingPa
+ use crate::menu::{Menu, MenuItem};
+ use crate::notices::{Notice, NoticeLayout};
+ use crate::pickers::Select;
+-use crate::primitives::{CheckerArea, ContentPainterCx, HAlign, IconSpec, RectSide, Rule, RuleKind, ThumbSource, Thumbnails, paint_surround};
++use crate::primitives::{ContentPainterCx, HAlign, IconSpec, RectSide, Rule, RuleKind, ThumbSource, Thumbnails};
+ use crate::runtime::commands::{self, CommandRef, FireSource};
+ use crate::runtime::commands::{CommandSet as _, Commands as _};
+ use crate::runtime::env::{AgeStyle, Env, Label, Overrides, with_env};
+ use crate::sections::{HeaderStrength, Section};
+-use crate::style::{Corners, DataColor, StyleCx, SurfaceKind, SurroundLook, TypeRole, rgba_color};
++use crate::style::{Corners, DataColor, StyleCx, SurfaceKind, TypeRole, rgba_color};
+ use crate::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TileMark};
+ use craft_behavior::{DisplayOrder, IconId, ItemSource, Proposal, SelectionChange, keyed};
+ use craft_theme::variant::{CustomVariant, Emphasis, RadiusStep, Tone, VariantLook};
+@@ -822,7 +822,8 @@ impl StartScreen<'_> {
+         if layout == StartLayout::Column {
+             ui.painter().rect_filled(room, CornerRadius::ZERO, rgba_color(env.tokens.color.surface.page));
+         } else {
+-            paint_surround(ui.painter(), CheckerArea::Rect(room, CornerRadius::ZERO), &SurroundLook::of(&env.tokens).shown(env.canvas_pattern));
++            // The grey of the Home page around it, not the canvas's.
++            ui.painter().rect_filled(room, CornerRadius::ZERO, egui::Color32::from_rgb(0x1e, 0x1e, 0x1e));
+         }
+ 
+         let rail_stack = || Stack::new().gap(Gap::Tight).pad(Pad::Regular).label(words.start_links.clone());
 diff --git a/crates/ui-widgets/src/buttons/mod.rs b/crates/ui-widgets/src/buttons/mod.rs
 index 44f6e40359..2855c37081 100644
 --- a/crates/ui-widgets/src/buttons/mod.rs
@@ -444,3 +482,16 @@ index 54d2b18347..92e742f363 100644
      }
  
      fn sense(&self) -> Sense {
+diff --git a/crates/ui-widgets/src/tabs/tab.rs b/crates/ui-widgets/src/tabs/tab.rs
+index 15da6f6798..8b175f9e49 100644
+--- a/crates/ui-widgets/src/tabs/tab.rs
++++ b/crates/ui-widgets/src/tabs/tab.rs
+@@ -784,6 +784,8 @@ impl Component for Tab<'_> {
+             if icon.color.is_none() {
+                 icon.color = Some(cx.resolve(&style.icon.color));
+             }
++            // A text tab's label stands above its underline, so its icon moves up beside it.
++            let at = if self.kind == TabKind::Text { at.translate(Vec2::new(0.0, -2.0)) } else { at };
+             ui.draw().icon(at, icon);
+         }
+         if let (Some(at), Some((side, rest, hover))) = (placed.close, style.close_glyph) {
