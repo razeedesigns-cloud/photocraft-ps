@@ -83,6 +83,7 @@ jobs:
         shell: pwsh
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolucion: $_" }
+          python -m pip install -q pillow
           python instalador/probar.py
           Get-Content "$env:APPDATA\Photocraft\logs\photocraft.log" -Tail 20
       - name: Capturas

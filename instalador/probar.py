@@ -1,4 +1,5 @@
 # Abre el programa instalado en la maquina de prueba, hace clics y guarda capturas.
+from PIL import ImageGrab
 import json, os, secrets, socket, subprocess, sys, time, pathlib
 EXE = os.path.expandvars(r'%LOCALAPPDATA%\Programs\PhotoCraft PS\photocraft.exe')
 CAP = pathlib.Path('capturas').resolve(); CAP.mkdir(exist_ok=True)
@@ -23,7 +24,8 @@ class App:
         return r
     def clic(self, x, y): self.pedir('ui.click', x=x, y=y); time.sleep(2)
     def tecla(self, k): self.pedir('ui.key', key=k); time.sleep(1.5)
-    def foto(self, nombre): self.pedir('ui.screenshot', path=nombre + '.png')
+    def foto(self, nombre):
+        time.sleep(1); ImageGrab.grab().save(CAP / (nombre + '.png'))
     def dialogos(self):
         r = self.pedir('ui.inspect').get('result') or {}
         print('   dialogos:', json.dumps(r.get('dialogs'))[:200]); return r.get('dialogs')
@@ -33,6 +35,10 @@ a = App(7901)
 a.foto('1-inicio'); a.clic(58, 146); ok = bool(a.dialogos()); a.foto('2-new-file')
 a.clic(702, 178); a.foto('3-mobile'); a.clic(506, 178); a.clic(700, 300); a.foto('4-photo-elegida')
 a.tecla('Escape'); a.clic(1887, 60); a.foto('5-lupa'); a.cerrar()
-b = App(7902, str(pathlib.Path('iconos/barra-256.png').resolve()), str(pathlib.Path('iconos/exe-256.png').resolve()) if pathlib.Path('iconos/exe-256.png').exists() else str(pathlib.Path('iconos/marca-72.png').resolve()))
-b.clic(19, 45); b.foto('6-recientes'); b.clic(39, 60); b.foto('7-volver'); b.cerrar()
+b = App(7902, str(pathlib.Path('iconos/barra-256.png').resolve()))
+b.foto('6-abierto')
+b.pedir('ui.move', x=19, y=45); b.foto('7-encima')
+b.clic(19, 45); b.foto('8-recientes'); time.sleep(10); b.foto('9-diez-segundos')
+b.pedir('ui.move', x=900, y=600); b.foto('10-mover')
+b.clic(39, 60); b.foto('11-volver'); b.cerrar()
 print('New file abre el dialogo:', ok); sys.exit(0 if ok else 1)
