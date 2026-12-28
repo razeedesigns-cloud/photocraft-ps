@@ -118,7 +118,7 @@ def dibujar_puntero(cual, nombre):
     h = BMI(); h.n = 40; h.w = L; h.h = -L; h.p = 1; h.b = 32; buf = ctypes.create_string_buffer(L * L * 4)
     g32.GetDIBits(P(m), P(bmp), 0, L, buf, ctypes.byref(h), 0)
     ii = II(); u32.GetIconInfo(P(cual), ctypes.byref(ii)); print('PUNTERO', nombre, 'punto activo', ii.x, ii.y, flush=True)
-    Image.frombuffer('RGBA', (L, L), buf.raw, 'raw', 'BGRX', 0, 1).resize((L * 6, L * 6), 0).save(CAP / f'{nombre}.png')
+    Image.frombuffer('RGB', (L, L), buf.raw, 'raw', 'BGRX', 0, 1).resize((L * 6, L * 6), 0).save(CAP / f'{nombre}.png')
 def retrato(w=600, h=900):
     im = Image.blend(Image.radial_gradient('L').resize((w, h)), Image.effect_mandelbrot((w, h), (-2.0, -1.6, 1.0, 1.6), 60), .4); im = Image.merge('RGB', (im, Image.eval(im, lambda v: v * 3 // 4), Image.eval(im, lambda v: 255 - v)))
     p = pathlib.Path('retrato.png').resolve(); im.save(p); return str(p)
@@ -126,8 +126,8 @@ def mover(x, y):
     u32.mouse_event(0x8001, int(x * 65536 / u32.GetSystemMetrics(0)) + 20, int(y * 65536 / u32.GetSystemMetrics(1)) + 20, 0, 0)
 def recorrer(x, y0, y1, pre):
     vistos = {}
-    for y in range(y0, y1, 4):
-        mover(x, y); time.sleep(.6); k = puntero()
+    for y in range(y0, y1, 6):
+        mover(x, y); time.sleep(1.5); k = puntero()
         if k and k not in vistos: vistos[k] = y; dibujar_puntero(k, f'{pre}-{len(vistos)}-y{y}')
     print('RECORRIDO', pre, vistos, 'estado', puntero.f, flush=True); return vistos
 d = App(7905, retrato()); time.sleep(2)
@@ -138,19 +138,22 @@ hacer('layer.newAdjustmentLayer.curves'); hacer('layer.createClippingMask')
 hacer('layer.newAdjustmentLayer.exposure', exposure=0.4); hacer('layer.createClippingMask'); time.sleep(3)
 d.foto('50-capas'); hv = ventana('RZ Studio')[0] or ventana('retrato')[0]; print('ventana', hv, flush=True)
 def acomodar(h, w=1920, a=1040): u32.SetWindowPos(P(h), None, 0, 0, w, a, 4); u32.SetForegroundWindow(P(h)); time.sleep(4)
-if hv: acomodar(hv); d.foto('50-capas')
-r = hacer('type.create', x=60, y=460, text='Zona Vibes', size=90, color='#ffffff'); time.sleep(2); d.foto('54-texto')
-d.pedir('ui.menu.invoke', id='type.warpText'); time.sleep(3); dl = d.dialogos(); d.foto('55-warp-abierto')
-ajustar(d, {'style': 'arcLower', 'bend': 35}); time.sleep(4); d.foto('56-warp-arc-lower')
+if hv: acomodar(hv); time.sleep(12); d.foto('50-capas')
+def listo(seg=20):
+    # Esta maquina dibuja sin placa de video: la pantalla llega varios segundos despues que el programa.
+    for _ in range(seg // 4): d.pedir('ui.inspect'); time.sleep(4)
+r = hacer('type.create', x=60, y=460, text='Zona Vibes', size=90, color='#ffffff'); listo(); d.foto('54-texto')
+d.pedir('ui.menu.invoke', id='type.warpText'); listo(30); dl = d.dialogos(); d.foto('55-warp-abierto')
+ajustar(d, {'style': 'arcLower', 'bend': 35}); listo(); d.foto('56-warp-arc-lower')
 hw = ventana('Warp Text')[0]; print('ventana warp:', hw, cliente(hw) if hw else None, flush=True)
 if hw:
     x0, y0, w, al = cliente(hw); u32.SetForegroundWindow(P(hw)); time.sleep(1)
-    raton(x0 + 16 + 17 + 102, y0 + 16 + 84 + 47 + 26, x0 + 16 + 17 + 150); time.sleep(4); d.dialogos(); d.foto('57-warp-arrastre')
-    raton(x0 + 16 + 140, y0 + 16 + 9); time.sleep(3); d.foto('58-warp-lista'); tecla_so(0x1B)
-    for i, e in enumerate(('flag', 'fisheye', 'twist')): ajustar(d, {'style': e, 'bend': 50, 'horizontalDistortion': 0}); time.sleep(3); d.foto(f'59-warp-{e}')
+    raton(x0 + 16 + 17 + 102, y0 + 16 + 84 + 47 + 26, x0 + 16 + 17 + 150); listo(); d.dialogos(); d.foto('57-warp-arrastre')
+    raton(x0 + 16 + 140, y0 + 16 + 9); listo(); d.foto('58-warp-lista'); tecla_so(0x1B)
+    for i, e in enumerate(('flag', 'fisheye', 'twist')): ajustar(d, {'style': e, 'bend': 50, 'horizontalDistortion': 0}); listo(12); d.foto(f'59-warp-{e}')
     ajustar(d, {'style': 'arch', 'bend': 40}); time.sleep(2)
 di = (d.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]
-d.pedir('ui.dialog.confirm', dialog=str(di.get('dialog') or di.get('id'))); time.sleep(3); quedan = d.dialogos(); d.foto('60-warp-aplicado')
+d.pedir('ui.dialog.confirm', dialog=str(di.get('dialog') or di.get('id'))); listo(); quedan = d.dialogos(); d.foto('60-warp-aplicado')
 assert not quedan, 'Warp Text no se cerro'
 if hv:
     recorrer(330, 200, 300, '51-puntero-sin-alt')

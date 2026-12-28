@@ -2539,10 +2539,18 @@ index 69465528a0..8bceacbd5e 100644
      }
  
 diff --git a/crates/layers/src/ui/filter/mod.rs b/crates/layers/src/ui/filter/mod.rs
-index aae55c5c79..28fc280682 100644
+index aae55c5c79..5ca3f071b3 100644
 --- a/crates/layers/src/ui/filter/mod.rs
 +++ b/crates/layers/src/ui/filter/mod.rs
-@@ -19,12 +19,12 @@ use craft_ui::layout_components::Row;
+@@ -6,6 +6,7 @@
+ //! `ui.set layerFilter {by, kinds, name, effect, mode, attribute, color, smart}`) without the panel.
+ 
+ mod kind_button;
++pub(crate) use kind_button::KindButton;
+ #[cfg(feature = "suite")]
+ pub(crate) mod stories;
+ 
+@@ -19,12 +20,12 @@ use craft_ui::layout_components::Row;
  use craft_ui::list::{ListWords, label_color_label};
  use craft_ui::pickers::Select;
  use craft_ui::popover::Popover;
@@ -2557,7 +2565,7 @@ index aae55c5c79..28fc280682 100644
  
  use super::panel::LayerSelect;
  use super::tree::{LayerInfo, LayerKind, LayerPart, LayerTree};
-@@ -890,9 +890,16 @@ impl<'a> LayerFilterBar<'a> {
+@@ -890,9 +891,16 @@ impl<'a> LayerFilterBar<'a> {
                  next.by = FilterBy::Name.among(&offered);
              }
              if offered.len() > 1 {
@@ -2575,7 +2583,7 @@ index aae55c5c79..28fc280682 100644
                  if let Some(by) = picked.value() {
                      next.by = *by;
                  }
-@@ -905,7 +912,7 @@ impl<'a> LayerFilterBar<'a> {
+@@ -905,7 +913,7 @@ impl<'a> LayerFilterBar<'a> {
                          (FilterKind::Pixel, "image", &words.pixel),
                          (FilterKind::Adjustment, "adjustment_layer", &words.adjustment),
                          (FilterKind::Type, "text", &words.type_layers),
@@ -2584,7 +2592,7 @@ index aae55c5c79..28fc280682 100644
                          (FilterKind::SmartObject, "app_window", &words.smart_object),
                      ];
                      toggles(ui, &kinds, FilterKind::name, &mut next.kinds);
-@@ -1012,6 +1019,28 @@ impl<'a> LayerFilterBar<'a> {
+@@ -1012,6 +1020,28 @@ impl<'a> LayerFilterBar<'a> {
                      cx.memory::<FilterPopup>().open = open;
                  }
              }
@@ -2613,7 +2621,7 @@ index aae55c5c79..28fc280682 100644
              if next != stored {
                  let name: std::sync::Arc<str> = std::sync::Arc::from(words.filter_type.as_str());
                  let event = EditEvent::set(Mixed::Same(stored), next, name, None);
-@@ -1023,6 +1052,35 @@ impl<'a> LayerFilterBar<'a> {
+@@ -1023,6 +1053,35 @@ impl<'a> LayerFilterBar<'a> {
      }
  }
  
@@ -2789,17 +2797,19 @@ index da793813f3..c60492dc55 100644
          row = row.trailing_icon(IconSpec::svg(IconId::new("warning")), warning);
      }
 diff --git a/crates/layers/src/ui/rows/mod.rs b/crates/layers/src/ui/rows/mod.rs
-index bca08196ab..91f6e2d5c8 100644
+index bca08196ab..c82228b8bd 100644
 --- a/crates/layers/src/ui/rows/mod.rs
 +++ b/crates/layers/src/ui/rows/mod.rs
-@@ -6,14 +6,14 @@ pub(crate) mod stories;
+@@ -5,16 +5,16 @@ pub(crate) mod stories;
+ 
  use craft_behavior::{EditEvent, EditEvents, IconId};
  use craft_theme::ControlSize;
- use craft_ui::buttons::ToggleButton;
+-use craft_ui::buttons::ToggleButton;
 -use craft_ui::contract::{Bind, Entry, Gap, NoValue, Outcome, Props as _, RowAlign, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec};
-+use craft_ui::contract::{Bind, Entry, Gap, NoValue, Outcome, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec};
++use craft_ui::contract::{Bind, Entry, NoValue, Outcome, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec};
  use craft_ui::form::Field;
- use craft_ui::layout_components::{Row, Stack};
+-use craft_ui::layout_components::{Row, Stack};
++use craft_ui::layout_components::Stack;
  use craft_ui::pickers::Select;
 -use craft_ui::runtime::env::{Env, Label, UnitKind};
 +use craft_ui::runtime::env::{Env, Label, UnitKind, with_env};
@@ -2807,11 +2817,13 @@ index bca08196ab..91f6e2d5c8 100644
 -use craft_ui::text::NumberField;
 -use egui::{Id, Response, Ui};
 +use craft_ui::text::{NumberField, NumberLook};
-+use egui::{Align, Id, Layout, Rect, Response, Ui, UiBuilder, pos2, vec2};
++use egui::{Align, Align2, Color32, FontId, Id, Layout, Rect, Response, Ui, UiBuilder, pos2, vec2};
  
++use super::filter::KindButton;
  use super::tree::{LayerProperties, LockKind};
  
-@@ -105,6 +105,20 @@ pub struct BlendRows<'a> {
+ /// An edit of the active layer's properties, which the app applies to every selected layer (the
+@@ -105,6 +105,23 @@ pub struct BlendRows<'a> {
      background_percent_hover_only: bool,
  }
  
@@ -2822,17 +2834,20 @@ index bca08196ab..91f6e2d5c8 100644
 +/// The gap after the select.
 +const PAIR_GAP: f32 = 6.0;
 +/// What a caption and its percent field take until they are measured.
-+const PAIR_WIDTH: f32 = 92.0;
++const PAIR_WIDTH: f32 = 96.0;
 +/// Where the Lock caption starts.
 +const LOCKS_START: f32 = 3.0;
++/// The room the caption takes, and the slot of each lock button.
++const LOCK_CAPTION: f32 = 28.0;
++const LOCK_SLOT: f32 = 22.0;
 +/// The two rows' height and the gap between them.
-+const ROW_HEIGHT: f32 = 22.0;
-+const ROW_GAP: f32 = 6.0;
++const ROW_HEIGHT: f32 = 24.0;
++const ROW_GAP: f32 = 4.0;
 +
  /// What [`BlendRows::show`] returns.
  #[derive(Debug)]
  #[non_exhaustive]
-@@ -152,68 +166,87 @@ impl<'a> BlendRows<'a> {
+@@ -152,68 +169,88 @@ impl<'a> BlendRows<'a> {
  
          let mut events = Vec::new();
          let (mut opacity, mut fill) = (None, None);
@@ -2927,55 +2942,59 @@ index bca08196ab..91f6e2d5c8 100644
 -                            if let Some(on) = button.value() {
 -                                events.push(LayerPropertyEdit::Lock { kind, on: *on });
 -                            }
-+            let place = UiBuilder::new().id_salt("locks").max_rect(row(1.0, LOCKS_START, width)).layout(Layout::left_to_right(Align::Center));
-+            let mut place = ui.new_child(place);
-+            // The lock buttons' side label: it names the group, and each button keeps its own name.
-+            Field::new(words.lock.clone()).sizing(Sizing::Content).show(&mut place, |ui, _| {
-+                // Small buttons that touch, as Photoshop's: the five fit beside Fill in a panel's width.
-+                Row::new().gap(Gap::None).show(ui, |ui, _| {
-+                    let names = [&words.lock_transparency, &words.lock_pixels, &words.lock_position, &words.lock_artboard, &words.lock_all];
-+                    let icons = ["grid", "brush", "move", "scan", "lock_filled"];
-+                    for ((kind, name), icon) in LockKind::ALL.into_iter().zip(names).zip(icons) {
-+                        let held = props.locks;
-+                        let included = kind != LockKind::All && held.all;
-+                        let unavailable = live && !props.locks_enabled;
-+                        let reason = if unavailable {
-+                            Some(&words.locks_unavailable)
-+                        } else if included {
-+                            Some(&words.all_included)
-+                        } else if kind == LockKind::Transparency && held.pixels {
-+                            Some(&words.transparency_included)
-+                        } else {
-+                            None
-+                        };
-+                        let name = name.clone();
-+                        let button = ToggleButton::new(name.clone(), Bind::given(held.get(kind) || included))
-+                            .icon(IconId::new(icon))
-+                            .icon_only()
-+                            .size(ControlSize::Sm)
-+                            .enabled(live && reason.is_none())
-+                            .tooltip(TooltipSpec::new(name).disabled_text(reason.map_or_else(|| no_layer.clone(), |reason| reason.clone())));
-+                        // Where the document takes no locks a screen reader hears why, not only the tooltip.
-+                        let button = if unavailable { button.description(words.locks_unavailable.as_str()) } else { button };
-+                        let button = button.show(ui);
-+                        if let Some(on) = button.value() {
-+                            events.push(LayerPropertyEdit::Lock { kind, on: *on });
-                         }
+-                        }
 -                    });
-+                    }
-                 });
+-                });
 -                let caption = words.fill.clone();
 -                let field = percent_field(ui, &caption, props.fill, editable, percent_tooltip(&caption));
 -                events.extend(field.edits.into_iter().map(LayerPropertyEdit::Fill));
 -                fill = Some((field.id, field.left_by_tab));
-             });
+-            });
++            let line = row(1.0, 0.0, width);
++            let ink = {
++                let env = Env::of(ui);
++                Color32::from(craft_theme::Srgba::from(env.tokens.tokens().color.text.normal))
++            };
++            let caption = format!("{}:", words.lock.as_str());
++            ui.painter().text(pos2(line.left() + LOCKS_START, line.center().y), Align2::LEFT_CENTER, caption, FontId::proportional(12.0), ink);
++            let names = [&words.lock_transparency, &words.lock_pixels, &words.lock_position, &words.lock_artboard, &words.lock_all];
++            let icons = ["grid", "brush", "move", "scan", "lock_filled"];
++            let mut slot = Rect::from_min_size(pos2(line.left() + LOCKS_START + LOCK_CAPTION, line.top()), vec2(LOCK_SLOT, ROW_HEIGHT));
++            for ((kind, name), icon) in LockKind::ALL.into_iter().zip(names).zip(icons) {
++                let held = props.locks;
++                let included = kind != LockKind::All && held.all;
++                let unavailable = live && !props.locks_enabled;
++                let reason = if unavailable {
++                    Some(&words.locks_unavailable)
++                } else if included {
++                    Some(&words.all_included)
++                } else if kind == LockKind::Transparency && held.pixels {
++                    Some(&words.transparency_included)
++                } else {
++                    None
++                };
++                let name = name.clone();
++                // The filter bar's compact buttons, so the locks read at the same size as its kinds.
++                let button = KindButton::new(name.clone(), Bind::given(held.get(kind) || included), IconId::new(icon))
++                    .size(ControlSize::Sm)
++                    .id_salt(("lock", icon))
++                    .enabled(live && reason.is_none())
++                    .tooltip(TooltipSpec::new(name).disabled_text(reason.map_or_else(|| no_layer.clone(), |reason| reason.clone())));
++                // Where the document takes no locks a screen reader hears why, not only the tooltip.
++                let button = if unavailable { button.description(words.locks_unavailable.as_str()) } else { button };
++                let button = button.show_at(ui, slot);
++                if let Some(on) = button.value() {
++                    events.push(LayerPropertyEdit::Lock { kind, on: *on });
++                }
++                slot = slot.translate(vec2(LOCK_SLOT, 0.0));
++            }
 +            let (field, _) = pair(ui, 1.0, "fill", &words.fill, props.fill);
 +            events.extend(field.edits.into_iter().map(LayerPropertyEdit::Fill));
 +            fill = Some((field.id, field.left_by_tab));
          });
          // Tab and Shift+Tab off one of the two fields go to the other, not to the next stop in the panel.
          if let (Some((opacity, off_opacity)), Some((fill, off_fill))) = (opacity, fill) {
-@@ -235,30 +268,40 @@ struct PercentField {
+@@ -235,30 +272,41 @@ struct PercentField {
      id: Id,
      /// Tab or Shift+Tab moved the focus off the field in this pass.
      left_by_tab: bool,
@@ -3019,6 +3038,7 @@ index bca08196ab..91f6e2d5c8 100644
 +                .commit_typed(true)
 +                .pointer_caret_on_focus(true)
 +                .popup_slider(0.0..=100.0)
++                .sizing(Sizing::Content)
 +                .scrub_by_label()
 +                .enabled(enabled)
 +                .tooltip(tooltip.clone())
