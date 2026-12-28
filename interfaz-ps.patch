@@ -152,6 +152,89 @@ index 933fdca..b19e537 100644
  mod raster_source;
  pub(crate) mod rectangle_classifier;
  pub mod rulers;
+diff --git a/crates/ui-egui/src/canvas/document_display.rs b/crates/ui-egui/src/canvas/document_display.rs
+index cdc80d3..5191858 100644
+--- a/crates/ui-egui/src/canvas/document_display.rs
++++ b/crates/ui-egui/src/canvas/document_display.rs
+@@ -8,8 +8,8 @@ use craft::behavior::kurbo::{Point, Rect as Rect64, Size};
+ use craft::behavior::{CanvasView, PixelSize};
+ use craft::imaging::ui::SelectionOverlay;
+ use craft::ui::canvas::{
+-    Canvas, CanvasOutput, CanvasScrollbars, CanvasSpace, CoveredEdges, Extent, NavigationOptions, PageBorder, PageFrame, Pasteboard, PasteboardColor,
+-    PixelRect, RasterDisplay, RasterSource, RotateView, ToolHost, ToolHostResponse, ViewTarget, WheelScheme, canvas_space, easing_view, ruler_guide, tool_pass,
++    Canvas, CanvasOutput, CanvasSpace, CoveredEdges, Extent, NavigationOptions, PageBorder, PageFrame, Pasteboard, PasteboardColor, PixelRect, RasterDisplay,
++    RasterSource, RotateView, ToolHost, ToolHostResponse, ViewTarget, WheelScheme, canvas_space, easing_view, ruler_guide, tool_pass,
+ };
+ use craft::ui::canvas_controls::{GuidesOutput, path_runs};
+ use craft::ui::contract::{Bind, Props, Show, ShowContainer};
+@@ -193,10 +193,10 @@ pub(crate) fn checkerboard(app: &PhotocraftApp) -> Option<Checker> {
+ const FIT_MARGIN_PX: f32 = 11.0;
+ const FIT_MARGIN_BITMAP_PX: f32 = 10.0;
+ 
+-/// How thick the scroll bars along the canvas's bottom and right edges are, in points; 0 when the screen mode hides
+-/// them. Document chrome draws them `size.icon.md` thick, with no margin.
+-pub(crate) fn scroll_bar_thickness(app: &PhotocraftApp, ui: &egui::Ui) -> f32 {
+-    if app.ui.view.hides_chrome() { 0.0 } else { craft::ui::runtime::env::Env::of(ui).tokens.tokens().size.icon.md }
++/// How thick the scroll bars along the canvas's edges are: 0, as the canvas shows none and gives the document the whole
++/// tile. The wheel, the space bar's hand, the Navigator and the arrow scroll keys move the view.
++pub(crate) fn scroll_bar_thickness(_app: &PhotocraftApp, _ui: &egui::Ui) -> f32 {
++    0.0
+ }
+ 
+ /// What the view commands fit and fill: the document, its artboard (the active board, else the last, production's
+@@ -708,25 +708,11 @@ fn canvas_controls(
+     if primary && app.session.active_index() == Some(host.idx) {
+         reported.crop = super::tools::crop::show_frame(app, ui, rect);
+     }
+-    // The scroll bars (Standard Screen Mode only) and the rotation compass change the view they are bound to. They are
+-    // window chrome that works with every tool, so they are shown after the tools' controls: a control shown later is
+-    // above the earlier ones, and the Crop frame covers the whole canvas (its outside turns the frame; #16231). They
+-    // declare parts only over the bars and the compass, so a press elsewhere still reaches the controls below.
++    // The rotation compass changes the view it is bound to. It is window chrome that works with every tool, so it is
++    // shown after the tools' controls: a control shown later is above the earlier ones. It declares parts only over
++    // itself, so a press elsewhere still reaches the controls below.
+     let mut shown = space.view;
+-    // The task bars float above everything, so they stay inside the canvas short of the scroll bars: a bar that slides
+-    // over a crop frame larger than the view would otherwise sit on the horizontal bar and take its presses (#16231).
+-    let mut bar_area = rect;
+-    if !app.ui.view.hides_chrome() {
+-        let thickness = scroll_bar_thickness(app, ui);
+-        bar_area.max -= egui::vec2(thickness, thickness);
+-        let size = app.session.documents()[host.idx].doc.size;
+-        let bounds = Rect64::from_origin_size(Point::ZERO, Size::new(f64::from(size.width), f64::from(size.height)));
+-        CanvasScrollbars::new("Scroll bars", Bind::bound(&mut shown), bounds)
+-            .overscroll(app.session.prefs().tools.overscroll)
+-            .covered(CoveredEdges::new(0.0, 0.0, thickness, thickness))
+-            .document_chrome()
+-            .show_at(ui, rect);
+-    }
++    let bar_area = rect;
+     if RotateView::visible(shown.rotation) {
+         let mut rotation = shown.rotation;
+         RotateView::new("Rotate View", Bind::bound(&mut rotation), shown.flip_x).show_at(ui, RotateView::compass_rect(ui, rect));
+diff --git a/crates/ui-egui/src/canvas/eyedropper_tool.rs b/crates/ui-egui/src/canvas/eyedropper_tool.rs
+index 12dd3c1..2d940ae 100644
+--- a/crates/ui-egui/src/canvas/eyedropper_tool.rs
++++ b/crates/ui-egui/src/canvas/eyedropper_tool.rs
+@@ -168,9 +168,6 @@ impl<'a> PcEyedropper<'a> {
+             let precise = app.session.prefs().cursors.other == photocraft_engine::prefs::OtherCursor::Precise;
+             (app.ui.tool_options.eyedropper, Srgba::rgb(r, g, b), precise, shape_alt_sets_fill(app.ui.tool))
+         });
+-        // The document window's scroll bars show in Standard Screen Mode (`document_display`); they lie outside the
+-        // image area, so a drag over them scrolls.
+-        let bars = scope.with_app(|app| !app.ui.view.hides_chrome());
+         // The sampling ring is the colour preview while held, separate from the pointer.
+         options.show_ring &= !precise;
+         let native = std::rc::Rc::new(std::cell::Cell::new(None));
+@@ -209,7 +206,7 @@ impl<'a> PcEyedropper<'a> {
+         PcEyedropper {
+             scope,
+             state,
+-            inner: EyedropperTool::new(options, sample).foreground(foreground).held(ring).scroll_bars(bars),
++            inner: EyedropperTool::new(options, sample).foreground(foreground).held(ring).scroll_bars(false),
+             native,
+             stand_in,
+             shape_fill: stand_in && shape_fill,
 diff --git a/crates/ui-egui/src/canvas/ps_home.rs b/crates/ui-egui/src/canvas/ps_home.rs
 new file mode 100644
 index 0000000..9e56a16
@@ -471,6 +554,18 @@ index 3fbf497..a57e52d 100644
  /// Shows Home over the open documents, or leaves it for them: the rule of the options bar's Home button, the Home
  /// rail's Home link and `window.home`. With no document open it reveals Home over the empty workspace; the selected
  /// Home rail link stays on Home.
+diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
+index 1bb477b..5aff5b7 100644
+--- a/crates/ui-egui/src/dialogs.rs
++++ b/crates/ui-egui/src/dialogs.rs
+@@ -1010,6 +1010,7 @@ mod scale_effects_layout_tests;
+ #[cfg(test)]
+ mod auto_align_no_match_tests;
+ pub mod screen_picker;
++pub(crate) mod warp_text_ui;
+ pub mod select_mask_ui;
+ pub mod shape_dialog;
+ pub(crate) mod shape_fill_ui;
 diff --git a/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs b/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
 index 24c83c4..ad1f105 100644
 --- a/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
@@ -636,6 +731,35 @@ index 7ccf56e..5ce8d12 100644
          photocraft_algo::camera_raw::auto_tone(&proxy, &mut p);
      }
      p
+diff --git a/crates/ui-egui/src/dialogs/filter_dialog.rs b/crates/ui-egui/src/dialogs/filter_dialog.rs
+index a0e4af0..83ef997 100644
+--- a/crates/ui-egui/src/dialogs/filter_dialog.rs
++++ b/crates/ui-egui/src/dialogs/filter_dialog.rs
+@@ -460,6 +460,10 @@ pub(crate) fn params(app: &mut PhotocraftApp, command: &str, spec: &str) -> Vec<
+     if command == super::rotate_canvas_ui::COMMAND {
+         list = super::rotate_canvas_ui::params();
+     }
++    // Warp Text: the reference application's form, one row that holds every value.
++    if command == super::warp_text_ui::COMMAND {
++        list = super::warp_text_ui::params();
++    }
+     // Auto-Align Layers: the Projection and Lens Correction groups and the text block (#14196).
+     if command == super::auto_align_ui::COMMAND {
+         list = super::auto_align_ui::params(app);
+@@ -763,6 +767,13 @@ fn builder(
+             // Alt keeps Rotate Canvas's and Auto-Align's Cancel a Cancel, as in the reference application (#14462, #14196).
+             .alt_resets(key != super::rotate_canvas_ui::COMMAND && key != super::auto_align_ui::COMMAND)
+             .alert_title(tl!("PhotoCraft"));
++        if key == super::warp_text_ui::COMMAND {
++            // The type on the canvas always shows the warp: there is no Preview box, and the buttons stand beside the form.
++            dialog = dialog.always_previews(true).env(|values| {
++                values.set(craft::ui::text::NumberLook::Inline);
++            });
++            dialog = dialog.shaped(|dialog| dialog.button_place(craft::ui::dialog::ButtonPlace::Side));
++        }
+         if key == "edit.definePattern" {
+             dialog = dialog.shaped(|dialog| dialog.button_place(craft::ui::dialog::ButtonPlace::Side));
+         }
 diff --git a/crates/ui-egui/src/dialogs/new_doc_ui.rs b/crates/ui-egui/src/dialogs/new_doc_ui.rs
 index ec66502..7ad76c7 100644
 --- a/crates/ui-egui/src/dialogs/new_doc_ui.rs
@@ -657,6 +781,282 @@ index ec66502..7ad76c7 100644
              .grey_create_on_empty_saved(true)
              .remember(WINDOW);
          if let Some(size) = clipboard {
+diff --git a/crates/ui-egui/src/dialogs/warp_text_ui.rs b/crates/ui-egui/src/dialogs/warp_text_ui.rs
+new file mode 100644
+index 0000000..e6fa4cf
+--- /dev/null
++++ b/crates/ui-egui/src/dialogs/warp_text_ui.rs
+@@ -0,0 +1,270 @@
++//! Type › Warp Text: the reference application's form. A frame holds the Style list, whose entries show the shape each
++//! style gives a box, the two orientations, and Bend and the two distortions, each a signed whole percentage over its own
++//! slider; OK and Cancel stand beside the frame.
++//!
++//! It stays the command's schema dialog (`filter_dialog::open`), so its live preview, Enter / Escape and `ui.dialog.*`
++//! work as for every other command dialog; only its rows and buttons are laid out here.
++
++use craft::behavior::NumberCodec;
++use craft::theme::{Rgba, Srgba};
++use craft::ui::contract::{Bind, Entry, MemoProps, Props as _, Show as _};
++use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param};
++use craft::ui::pickers::Select;
++use craft::ui::primitives::{Glyph, IconSpec};
++use craft::ui::runtime::env::{Env, Label};
++use craft::ui::style::UiTokens;
++use craft::ui::text::NumberField;
++use egui::{Align2, Color32, CursorIcon, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
++use photocraft_geom::warp::{StyleWarp, WarpStyle};
++
++pub const COMMAND: &str = "type.warpText";
++
++/// The form's size: the frame, with room above it for the half of the Style list that stands over its top line.
++const SIZE: Vec2 = vec2(254.0, 219.0);
++/// The frame's top line, broken where the Style list stands on it.
++const FRAME_TOP: f32 = 8.0;
++/// The Style list on the frame's top line, between its caption and the line's other half.
++const STYLE: [f32; 2] = [66.0, 209.0];
++/// The centre of each orientation's mark, and their line.
++const ORIENTATION: [(&str, f32); 2] = [("horizontal", 45.0), ("vertical", 146.0)];
++const ORIENTATION_Y: f32 = 49.0;
++/// The three percentages: the first one's line, and the way to the next.
++const FIRST: f32 = 84.0;
++const PITCH: f32 = 47.0;
++/// The number box and the slider under it.
++const BOX: [f32; 2] = [182.0, 224.0];
++const TRACK: [f32; 2] = [17.0, 222.0];
++const TRACK_DROP: f32 = 24.0;
++/// The ends of every percentage.
++const RANGE: (f64, f64) = (-100.0, 100.0);
++/// The styles, in groups as the list parts them.
++const GROUPS: [&[WarpStyle]; 4] = [
++    &[WarpStyle::Arc, WarpStyle::ArcLower, WarpStyle::ArcUpper],
++    &[WarpStyle::Arch, WarpStyle::Bulge, WarpStyle::ShellLower, WarpStyle::ShellUpper],
++    &[WarpStyle::Flag, WarpStyle::Wave, WarpStyle::Fish, WarpStyle::Rise],
++    &[WarpStyle::Fisheye, WarpStyle::Inflate, WarpStyle::Squeeze, WarpStyle::Twist],
++];
++
++/// The dialog's one row, in place of the schema's: it keeps `style` and, as its companions, the other values.
++pub(crate) fn params() -> Vec<Param> {
++    vec![
++        Param::custom("style", Label::Empty, |ui, fields, _| form(ui, fields))
++            .companions(["orientation", "bend", "horizontalDistortion", "verticalDistortion"])
++            .opens_with(FieldValue::Text("none".into()))
++            .full_width(),
++    ]
++}
++
++/// The form's inks.
++struct Inks {
++    text: Color32,
++    dim: Color32,
++    off: Color32,
++    line: Color32,
++}
++
++fn form(ui: &mut Ui, fields: &mut DialogFields) -> Response {
++    let (room, _) = ui.allocate_exact_size(SIZE, Sense::hover());
++    let inks = {
++        let env = Env::of(ui);
++        let colors = &env.tokens.tokens().color;
++        let solid = |color: Rgba| Color32::from(Srgba::from(color));
++        Inks { text: solid(colors.text.normal), dim: solid(colors.text.muted), off: solid(colors.text.disabled), line: solid(colors.line.control_edge) }
++    };
++    let at = |x: f32, y: f32| room.min + vec2(x, y);
++    let style = fields.text("style").and_then(WarpStyle::parse).filter(|style| style.is_preset()).unwrap_or(WarpStyle::None);
++    let live = style != WarpStyle::None;
++
++    frame(ui, room, inks.line);
++    let caption = format!("{}:", tl!("Style"));
++    ui.painter().text(at(STYLE[0] - 5.0, FRAME_TOP), Align2::RIGHT_CENTER, caption, font(), inks.text);
++    let entries = entries();
++    let list = Rect::from_min_max(at(STYLE[0], FRAME_TOP - 9.0), at(STYLE[1], FRAME_TOP + 9.0));
++    let picked = Select::new(tl!("Style").to_owned(), Bind::given(style.id().to_owned()), &entries).id_salt("warp-style").show_at(ui, list);
++    if let Some(next) = picked.value() {
++        fields.set("style", FieldValue::Text(next.clone()));
++    }
++
++    // Fisheye, Inflate and Twist bend both ways alike, so there is nothing to choose.
++    let turns = live && !matches!(style, WarpStyle::Fisheye | WarpStyle::Inflate | WarpStyle::Twist);
++    let vertical = fields.text("orientation") == Some("vertical");
++    for ((value, x), name) in ORIENTATION.into_iter().zip([tl!("Horizontal"), tl!("Vertical")]) {
++        if radio(ui, at(x, ORIENTATION_Y), value, name, (value == "vertical") == vertical, turns, &inks) {
++            fields.set("orientation", FieldValue::Text(value.into()));
++        }
++    }
++
++    let rows = [("bend", tl!("Bend")), ("horizontalDistortion", tl!("Horizontal Distortion")), ("verticalDistortion", tl!("Vertical Distortion"))];
++    let mut y = FIRST;
++    for (key, name) in rows {
++        percentage(ui, room.min + vec2(0.0, y), key, name, live, &inks, fields);
++        y += PITCH;
++    }
++    picked.response
++}
++
++fn font() -> FontId {
++    FontId::proportional(12.0)
++}
++
++/// The thin frame round the form, open at the top where the Style list and its caption stand.
++fn frame(ui: &Ui, room: Rect, color: Color32) {
++    let stroke = Stroke::new(1.0, color);
++    let snap = |x: f32, y: f32| pos2((room.left() + x).round() + 0.5, (room.top() + y).round() + 0.5);
++    let (right, bottom) = (SIZE.x - 1.0, SIZE.y - 1.0);
++    let line =
++        vec![snap(12.0, FRAME_TOP), snap(0.0, FRAME_TOP), snap(0.0, bottom), snap(right, bottom), snap(right, FRAME_TOP), snap(STYLE[1] + 6.0, FRAME_TOP)];
++    ui.painter().add(Shape::line(line, stroke));
++}
++
++/// The Style list: None, then the styles in their groups, each with the shape it gives a box.
++fn entries() -> Vec<Entry<String>> {
++    let mut list = vec![Entry::new("none".to_owned(), tl!("None").to_owned())];
++    let mut index = 0;
++    for group in GROUPS {
++        list.push(Entry::separator());
++        for style in group {
++            list.push(Entry::new(style.id().to_owned(), tl!(style.label()).to_owned()).icon(IconSpec::glyph(&GLYPHS[index])));
++            index += 1;
++        }
++    }
++    list
++}
++
++/// One orientation: its round mark and its name. Returns whether it was picked.
++fn radio(ui: &Ui, centre: Pos2, id: &str, name: &str, on: bool, enabled: bool, inks: &Inks) -> bool {
++    let ink = if enabled { inks.text } else { inks.off };
++    let text = ui.painter().text(centre + vec2(12.0, 0.0), Align2::LEFT_CENTER, name, font(), ink);
++    let hit = Rect::from_center_size(centre, vec2(16.0, 18.0)).union(text);
++    let response = ui.interact(hit, ui.id().with(("warp-orientation", id)), if enabled { Sense::click() } else { Sense::hover() });
++    response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, enabled, on, name));
++    let edge = if response.hovered() && enabled { inks.text } else { inks.line };
++    if on {
++        // A light disc with a dark heart, as the reference application marks the choice.
++        ui.painter().circle_filled(centre, 6.5, if enabled { inks.text } else { inks.off });
++        ui.painter().circle_filled(centre, 2.5, Color32::from_gray(24));
++    } else {
++        ui.painter().circle_stroke(centre, 6.0, Stroke::new(1.0, edge));
++    }
++    response.clicked() && !on
++}
++
++/// One percentage on the line `line` starts: its name, which a drag scrubs, the signed number, and the slider under them.
++fn percentage(ui: &mut Ui, line: Pos2, key: &str, name: &str, enabled: bool, inks: &Inks, fields: &mut DialogFields) {
++    let value = settle(fields.number(key).unwrap_or(0.0));
++    let mut next = value;
++    let ink = if enabled { inks.dim } else { inks.off };
++    let caption = ui.painter().text(line + vec2(16.0, 0.0), Align2::LEFT_CENTER, format!("{name}:"), font(), ink);
++    let sense = |sense: Sense| if enabled { sense } else { Sense::hover() };
++    let scrub = ui.interact(caption, ui.id().with(("warp-caption", key)), sense(Sense::drag()));
++    if enabled {
++        let scrub = scrub.on_hover_cursor(CursorIcon::ResizeHorizontal);
++        if scrub.dragged() {
++            next = value + f64::from(scrub.drag_delta().x);
++        }
++    }
++
++    let field = Rect::from_min_max(line + vec2(BOX[0], -11.0), line + vec2(BOX[1], 11.0));
++    let codec = NumberCodec::new(Env::of(ui).units().reader(None), 0).explicit_plus();
++    let typed = NumberField::new(Label::from(name.to_owned()), Bind::given(Some(value)))
++        .range(RANGE.0..=RANGE.1)
++        .step(1.0)
++        .codec(codec)
++        .commit_decimals(0)
++        .enabled(enabled)
++        .id_salt(("warp-number", key.to_owned()))
++        .show_at(ui, field);
++    if let Some(typed) = typed.value().copied().flatten() {
++        next = typed;
++    }
++    ui.painter().text(line + vec2(BOX[1] + 8.0, 0.0), Align2::LEFT_CENTER, "%", font(), ink);
++
++    let track = Rect::from_min_max(line + vec2(TRACK[0], TRACK_DROP - 1.5), line + vec2(TRACK[1], TRACK_DROP + 1.5));
++    let slider = ui.interact(track.expand2(vec2(6.0, 7.0)), ui.id().with(("warp-slider", key)), sense(Sense::click_and_drag()));
++    slider.widget_info(|| WidgetInfo::slider(enabled, value, name));
++    if enabled
++        && (slider.is_pointer_button_down_on() || slider.dragged() || slider.clicked())
++        && let Some(pointer) = slider.interact_pointer_pos()
++    {
++        next = RANGE.0 + (RANGE.1 - RANGE.0) * f64::from((pointer.x - track.left()) / track.width());
++    }
++    let next = settle(next);
++    if next != value {
++        fields.set(key, FieldValue::Number(next));
++    }
++    let shown = ((next - RANGE.0) / (RANGE.1 - RANGE.0)) as f32;
++    ui.painter().rect_filled(track, 0.0, if enabled { Color32::from_gray(0x6b) } else { Color32::from_gray(0x3a) });
++    let tip = pos2((track.left() + track.width() * shown).round(), track.center().y - 2.0);
++    let corner = |x: f32, y: f32| tip + vec2(x, y);
++    let handle = vec![corner(0.0, -1.5), corner(5.0, 3.5), corner(5.0, 8.5), corner(-5.0, 8.5), corner(-5.0, 3.5)];
++    let fill = if enabled { Color32::from_gray(0xf0) } else { Color32::from_gray(0x55) };
++    ui.painter().add(Shape::convex_polygon(handle, fill, Stroke::NONE));
++}
++
++/// `value` as the form keeps it: a whole percentage in the range.
++fn settle(value: f64) -> f64 {
++    if value.is_finite() { value.clamp(RANGE.0, RANGE.1).round() } else { 0.0 }
++}
++
++/// A style's shape, by its place among [`WarpStyle::PRESETS`], drawn by warping a box with the style itself.
++#[derive(Clone, Copy, Debug, MemoProps)]
++struct WarpGlyph(usize);
++
++static GLYPHS: [WarpGlyph; WarpStyle::PRESETS.len()] = {
++    let mut all = [WarpGlyph(0); WarpStyle::PRESETS.len()];
++    let mut at = 0;
++    while at < all.len() {
++        all[at] = WarpGlyph(at);
++        at += 1;
++    }
++    all
++};
++
++impl WarpGlyph {
++    /// The lines of the shape in a box about the origin: the closed outline first, then the lines inside it.
++    fn lines(self) -> Vec<Vec<Pos2>> {
++        const STEPS: usize = 10;
++        let style = WarpStyle::PRESETS[self.0];
++        let (w, h) = (7.0, if matches!(style, WarpStyle::Fisheye | WarpStyle::Twist | WarpStyle::Inflate) { 7.0 } else { 5.0 });
++        let warp = StyleWarp::new(style, 50.0, 0.0, 0.0, false, [-w, -h, w, h]);
++        let bent = |u: f64, v: f64| {
++            let (x, y) = (w * (2.0 * u - 1.0), h * (2.0 * v - 1.0));
++            let (x, y) = warp.map_or((x, y), |warp| warp.apply(x, y));
++            pos2(x as f32, y as f32)
++        };
++        let walk = |from: (f64, f64), to: (f64, f64)| {
++            (0..=STEPS).map(move |step| {
++                let t = step as f64 / STEPS as f64;
++                bent(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t)
++            })
++        };
++        let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
++        let outline = (0..4).flat_map(|side| walk(corners[side], corners[(side + 1) % 4]).take(STEPS)).collect();
++        let mut lines = vec![outline];
++        // A style that leaves the box's edges as they are shows what it does inside.
++        let across: &[f64] = match style {
++            WarpStyle::Wave | WarpStyle::Fisheye | WarpStyle::Twist => &[0.33, 0.67],
++            WarpStyle::Arch | WarpStyle::Flag | WarpStyle::Rise | WarpStyle::Bulge => &[0.5],
++            _ => &[],
++        };
++        lines.extend(across.iter().map(|&v| walk((0.0, v), (1.0, v)).collect::<Vec<_>>()));
++        if matches!(style, WarpStyle::Fisheye | WarpStyle::Twist) {
++            lines.extend([0.33, 0.67].map(|u| walk((u, 0.0), (u, 1.0)).collect::<Vec<_>>()));
++        }
++        lines
++    }
++}
++
++impl Glyph for WarpGlyph {
++    fn paint(&self, painter: &Painter, _: &UiTokens, rect: Rect, color: Color32, _: bool) {
++        let lines = self.lines();
++        let bounds = Rect::from_points(&lines[0]);
++        let room = rect.shrink(1.0);
++        let scale = (room.width() / bounds.width().max(1.0)).min(room.height() / bounds.height().max(1.0));
++        let place = |line: &[Pos2]| line.iter().map(|at| room.center() + (*at - bounds.center()) * scale).collect::<Vec<_>>();
++        painter.add(Shape::closed_line(place(&lines[0]), Stroke::new(1.0, color)));
++        for line in &lines[1..] {
++            painter.add(Shape::line(place(line), Stroke::new(0.8, color.gamma_multiply(0.75))));
++        }
++    }
++}
 diff --git a/crates/ui-egui/src/panels/brand.rs b/crates/ui-egui/src/panels/brand.rs
 index 0686a1e..278f805 100644
 --- a/crates/ui-egui/src/panels/brand.rs
@@ -798,6 +1198,25 @@ index c7d24ba..c932967 100644
 +    let Some(kind) = picked else { return };
      let _ = app.run(&format!("layer.newAdjustmentLayer.{}", kind.key()), json!({}));
  }
+diff --git a/crates/ui-egui/src/panels/smart_ui.rs b/crates/ui-egui/src/panels/smart_ui.rs
+index 93a6132..034c7c7 100644
+--- a/crates/ui-egui/src/panels/smart_ui.rs
++++ b/crates/ui-egui/src/panels/smart_ui.rs
+@@ -11,12 +11,12 @@ use serde_json::{Value, json};
+ use crate::PhotocraftApp;
+ 
+ /// The display name of a smart filter (its command's label without the ellipsis). A Photoshop
+-/// filter PhotoCraft doesn't implement shows its own name and is marked as kept as is.
++/// filter PhotoCraft doesn't implement shows its own name; it is kept as is.
+ pub(crate) fn filter_label(f: &photocraft_doc::SmartFilter) -> String {
+     let command = f.command.as_str();
+     if command == photocraft_engine::smart_cmds::UNSUPPORTED_FILTER {
+         let name = f.params.get("name").and_then(Value::as_str).unwrap_or("Smart filter");
+-        return format!("{} (kept, not editable)", name.trim_end_matches("...").trim_end_matches('…'));
++        return name.trim_end_matches("...").trim_end_matches('…').to_owned();
+     }
+     photocraft_engine::commands::find(command)
+         .map_or_else(|| command.rsplit('.').next().unwrap_or(command).to_string(), |c| tl!(c.label).trim_end_matches('…').to_string())
 diff --git a/crates/ui-egui/src/panels/title_bar.rs b/crates/ui-egui/src/panels/title_bar.rs
 index e72d0cb..6bfbdb9 100644
 --- a/crates/ui-egui/src/panels/title_bar.rs

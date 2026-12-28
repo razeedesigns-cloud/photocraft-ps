@@ -1,3 +1,27 @@
+diff --git a/crates/behavior/src/columns.rs b/crates/behavior/src/columns.rs
+index 7ab76226dc..955f448ab3 100644
+--- a/crates/behavior/src/columns.rs
++++ b/crates/behavior/src/columns.rs
+@@ -5,6 +5,9 @@ use smallvec::SmallVec;
+ use std::borrow::Cow;
+ use std::ops::Range;
+ 
++/// The widest a toggle cell is in a sub-row, in points.
++const SUB_ROW_TOGGLE: f32 = 20.0;
++
+ /// Moves the toggle cells of a sub-row (`ItemSource::sub_row`) into its content: side by side in column order, each
+ /// its column's width, `indent` from the start edge of the first cell that is not a toggle cell, which then starts
+ /// after them. The toggle columns themselves stay empty in that row. `rtl` puts the start edge on the right. The
+@@ -17,7 +20,8 @@ pub fn sub_row_cells(cells: &mut [(ColumnKey, Rect)], is_toggle: impl Fn(&Column
+         if !is_toggle(key) {
+             continue;
+         }
+-        let width = cell.width();
++        // A sub-row's eye stands close to its name: its cell takes no more than the eye and a little room.
++        let width = cell.width().min(SUB_ROW_TOGGLE);
+         let x = if rtl { at - width..=at } else { at..=at + width };
+         *cell = Rect::from_x_y_ranges(x, cell.y_range());
+         at += if rtl { -width } else { width };
 diff --git a/crates/color-ui/src/ui/wheel.rs b/crates/color-ui/src/ui/wheel.rs
 index db5f1c8ee3..0e24416e12 100644
 --- a/crates/color-ui/src/ui/wheel.rs
@@ -2492,11 +2516,168 @@ index 0000000000..7214dc51bf
 +    "text.on_strong": "#ffffff"
 +  }
 +}
+diff --git a/crates/layers/src/ui/filter/kind_button.rs b/crates/layers/src/ui/filter/kind_button.rs
+index 69465528a0..8bceacbd5e 100644
+--- a/crates/layers/src/ui/filter/kind_button.rs
++++ b/crates/layers/src/ui/filter/kind_button.rs
+@@ -12,6 +12,8 @@ use egui::{Rect, Vec2};
+ 
+ /// The filter's existing touching slot pitch, independent of generic button metrics.
+ const SLOT_SIZE: Vec2 = Vec2::new(24.0, 23.0);
++/// The least side a filter's glyph is drawn at.
++const GLYPH: f32 = 15.0;
+ 
+ #[derive(Clone, Debug, PartialEq, ComponentStyle)]
+ pub(crate) struct KindButtonStyle {
+@@ -105,7 +107,7 @@ impl Component for KindButton<'_> {
+         if let Some(state) = plate_state(cx.state(), &cx.style.plate_visible, &cx.style.press_preview) {
+             ui.draw().surface_look(cx.rect, &cx.style.plate, &state);
+         }
+-        let rect = Rect::from_center_size(cx.rect.center(), Vec2::splat(cx.style.icon.side.min(cx.rect.width()).min(cx.rect.height())));
++        let rect = Rect::from_center_size(cx.rect.center(), Vec2::splat(cx.style.icon.side.max(GLYPH).min(cx.rect.width()).min(cx.rect.height())));
+         ui.draw().icon(rect, &IconSpec::from(self.icon.clone()).color(cx.resolve(&cx.style.icon.color)));
+     }
+ 
+diff --git a/crates/layers/src/ui/filter/mod.rs b/crates/layers/src/ui/filter/mod.rs
+index aae55c5c79..6a3fe286ad 100644
+--- a/crates/layers/src/ui/filter/mod.rs
++++ b/crates/layers/src/ui/filter/mod.rs
+@@ -19,12 +19,12 @@ use craft_ui::layout_components::Row;
+ use craft_ui::list::{ListWords, label_color_label};
+ use craft_ui::pickers::Select;
+ use craft_ui::popover::Popover;
+-use craft_ui::primitives::IconSpec;
++use craft_ui::primitives::{IconSpec, paint_icon};
+ use craft_ui::runtime::env::{Env, Label};
+ use craft_ui::runtime::focus::{self, FocusTarget};
+ use craft_ui::runtime::memory::Remember as _;
+ use craft_ui::text::TextField;
+-use egui::{Response, Ui};
++use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+ 
+ use super::panel::LayerSelect;
+ use super::tree::{LayerInfo, LayerKind, LayerPart, LayerTree};
+@@ -890,9 +890,16 @@ impl<'a> LayerFilterBar<'a> {
+                 next.by = FilterBy::Name.among(&offered);
+             }
+             if offered.len() > 1 {
+-                let types: Vec<Entry<FilterBy>> = offered.iter().copied().map(|by| Entry::new(by, type_label(by, &words).clone())).collect();
++                // The closed select starts with a magnifier, which its text leaves room for.
++                let closed = |by: FilterBy| format!("{MAGNIFIER_ROOM}{}", type_label(by, &words).as_str());
++                let types: Vec<Entry<FilterBy>> =
++                    offered.iter().copied().map(|by| Entry::new(by, type_label(by, &words).clone()).closed_label(closed(by))).collect();
+                 // The type select fits its widest type, so the controls after it keep their room.
+                 let picked = Select::new(words.filter_type.clone(), Bind::given(next.by), &types).sizing(Sizing::Content).show(ui);
++                let field = picked.response.rect;
++                let glass = Rect::from_center_size(pos2(field.left() + 13.0, field.center().y), vec2(12.0, 12.0));
++                let env = Env::of(ui);
++                paint_icon(ui.painter(), &env.tokens, env.direction, glass, &IconSpec::svg(IconId::new("search")));
+                 if let Some(by) = picked.value() {
+                     next.by = *by;
+                 }
+@@ -905,7 +912,7 @@ impl<'a> LayerFilterBar<'a> {
+                         (FilterKind::Pixel, "image", &words.pixel),
+                         (FilterKind::Adjustment, "adjustment_layer", &words.adjustment),
+                         (FilterKind::Type, "text", &words.type_layers),
+-                        (FilterKind::Shape, "square", &words.shape),
++                        (FilterKind::Shape, "rectangle", &words.shape),
+                         (FilterKind::SmartObject, "app_window", &words.smart_object),
+                     ];
+                     toggles(ui, &kinds, FilterKind::name, &mut next.kinds);
+@@ -1012,6 +1019,28 @@ impl<'a> LayerFilterBar<'a> {
+                     cx.memory::<FilterPopup>().open = open;
+                 }
+             }
++            // The switch at the end turns the whole filter off and back on, as it was.
++            if shown != FilterBy::Objects {
++                let kept = cx.memory::<KeptFilter>();
++                if next != stored {
++                    kept.off = None;
++                }
++                let on = next.active();
++                if filter_switch(ui, on, kept.off.is_some(), &words.filter) {
++                    if let Some(filter) = kept.off.take() {
++                        next = filter;
++                    } else if on {
++                        kept.off = Some(next.clone());
++                        next = LayerFilter {
++                            by: FilterBy::Kind.among(&offered),
++                            kinds: Vec::new(),
++                            smart: Vec::new(),
++                            name: String::new(),
++                            ..next.clone()
++                        };
++                    }
++                }
++            }
+             if next != stored {
+                 let name: std::sync::Arc<str> = std::sync::Arc::from(words.filter_type.as_str());
+                 let event = EditEvent::set(Mixed::Same(stored), next, name, None);
+@@ -1023,6 +1052,35 @@ impl<'a> LayerFilterBar<'a> {
+     }
+ }
+ 
++/// The room the closed type select leaves before its text for the magnifier.
++const MAGNIFIER_ROOM: &str = "\u{2003}\u{2002}";
++
++/// The filter the switch turned off, which it turns back on.
++#[derive(Clone, Default)]
++struct KeptFilter {
++    off: Option<LayerFilter>,
++}
++
++/// The upright switch at the end of the filter bar: its knob is up, and it is lit while a filter hides layers; the knob
++/// is down while the filter is turned off. Returns whether it was pressed.
++fn filter_switch(ui: &mut Ui, on: bool, off: bool, name: &Label) -> bool {
++    let (rect, response) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::click());
++    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, name.as_str()));
++    let colors = Env::of(ui);
++    let colors = &colors.tokens.tokens().color;
++    let solid = |color: craft_theme::Rgba| Color32::from(craft_theme::Srgba::from(color));
++    let edge = solid(if response.hovered() { colors.text.normal } else { colors.text.muted });
++    let body = Rect::from_center_size(rect.center(), vec2(9.0, 17.0));
++    let painter = ui.painter();
++    if on {
++        painter.rect_filled(body, 4.5, solid(LabelColor::Red.fill()));
++    }
++    painter.rect_stroke(body, 4.5, Stroke::new(1.0, edge), StrokeKind::Inside);
++    let knob = pos2(body.center().x, if off { body.bottom() - 4.5 } else { body.top() + 4.5 });
++    painter.circle_filled(knob, 3.5, solid(colors.text.normal));
++    response.clicked()
++}
++
+ fn type_label(by: FilterBy, words: &LayerFilterWords) -> &Label {
+     match by {
+         FilterBy::Kind => &words.kind,
 diff --git a/crates/layers/src/ui/panel/row.rs b/crates/layers/src/ui/panel/row.rs
-index da793813f3..bb1891c52a 100644
+index da793813f3..c60492dc55 100644
 --- a/crates/layers/src/ui/panel/row.rs
 +++ b/crates/layers/src/ui/panel/row.rs
-@@ -59,7 +59,7 @@ const TYPE_INK: Color32 = Color32::from_rgb(0x28, 0x28, 0x28);
+@@ -7,8 +7,7 @@ use craft_theme::{LabelColor, Rgba, Srgba};
+ use craft_ui::contract::Props as _;
+ use craft_ui::display::Icon;
+ use craft_ui::list::{
+-    ListRow, RowDragSpot, RowInk, ThumbAspect, ThumbSize, ThumbTarget, ThumbTargetLook, ToggleCell, ToggleFace, ToggleState, TrailingFace,
+-    TrailingPart,
++    ListRow, RowDragSpot, RowInk, ThumbAspect, ThumbSize, ThumbTarget, ToggleCell, ToggleFace, ToggleState, TrailingFace, TrailingPart,
+ };
+ use craft_ui::primitives::textures::{Priority, ThumbPaint as PicturePaint, ThumbRequest};
+ use craft_ui::primitives::{Checker, ContentPainterCx, IconSpec, StrokeWidth};
+@@ -53,13 +52,18 @@ const FILM_RAIL_SHARE: f32 = 0.28;
+ const FILM_HOLE_SHARE: f32 = 0.5;
+ /// The kind glyph's share of the tile's shorter side.
+ const KIND_GLYPH_SHARE: f32 = 0.64;
+-/// A type layer's tile is ink on paper, the same in every theme, as the checkerboard is.
+-const TYPE_PAPER: Color32 = Color32::from_rgb(0xfa, 0xfa, 0xfa);
+-const TYPE_INK: Color32 = Color32::from_rgb(0x28, 0x28, 0x28);
++/// The side of the box a kind's sign is drawn in, for the kinds that show one in place of a picture.
++const KIND_SIGN: f32 = 20.0;
++
++/// Whether a layer of `kind` has no picture to show: its slot holds a small sign on the row itself, with no tile and no
++/// frame.
++fn shows_sign(kind: LayerKind) -> bool {
++    matches!(kind, LayerKind::Adjustment | LayerKind::Text)
++}
  /// The transparency grid behind a layer's picture, light and dark cells: white and a light grey, the same in every
  /// theme (the reference application, photocraft#20346). The canvas keeps the theme's checkerboard. An app that
  /// composites a picture over the grid itself (a thumbnail blended in linear light) takes the same two colours.
@@ -2505,7 +2686,47 @@ index da793813f3..bb1891c52a 100644
  
  /// How a layer's picture paints: over the layer thumbnail grid.
  fn layer_picture() -> PicturePaint {
-@@ -410,8 +410,11 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+@@ -204,16 +208,16 @@ fn paint_picture<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
+ /// or for a type layer its glyph in ink on paper.
+ fn paint_kind_tile(painter: &ContentPainterCx<'_>, rect: Rect, kind: LayerKind, glyph: Option<IconId>) {
+     let rect = rect.round_to_pixels(painter.pixels_per_point());
+-    let side = rect.width().min(rect.height()) * KIND_GLYPH_SHARE;
+-    let at = Rect::from_center_size(rect.center(), vec2(side, side));
+-    let icon = glyph.map(IconSpec::svg);
+-    if kind == LayerKind::Text {
+-        painter.painter.rect_filled(rect, 0.0, TYPE_PAPER);
+-        if let Some(icon) = icon {
+-            painter.icon(at, &icon.data_color(DataColor::new(TYPE_INK)));
++    if shows_sign(kind) {
++        if let Some(glyph) = glyph {
++            let side = KIND_SIGN.min(rect.width()).min(rect.height());
++            painter.icon(Rect::from_center_size(rect.center(), vec2(side, side)), &IconSpec::svg(glyph));
+         }
+         return;
+     }
++    let side = rect.width().min(rect.height()) * KIND_GLYPH_SHARE;
++    let at = Rect::from_center_size(rect.center(), vec2(side, side));
++    let icon = glyph.map(IconSpec::svg);
+     painter.surface(rect, SurfaceKind::Sunken, Corners::None);
+     if let Some(icon) = icon {
+         painter.icon(at, &icon.ink(SurfaceKind::Sunken.ink()));
+@@ -238,9 +242,12 @@ fn paint_thumb_badge(painter: &ContentPainterCx<'_>, rect: Rect, mark: ThumbBadg
+     match mark {
+         ThumbBadge::Video => paint_film_strip(painter, area, ink),
+         ThumbBadge::SmartObject => {
+-            let side = painter.style_cx().tokens.size.icon.glyph_sm.min(badge);
+-            let glyph = Rect::from_center_size(area.center(), vec2(side, side));
+-            painter.icon(glyph, &IconSpec::svg(IconId::new("app_window")).ink(SurfaceKind::Well.ink()));
++            // A sheet with a folded corner, lying over a smaller one: our own drawing, on whole points.
++            let unit = badge / 14.0;
++            let at = |x: f32, y: f32| area.left_top() + vec2(x, y) * unit;
++            painter.painter.rect_stroke(Rect::from_min_max(at(2.5, 2.5), at(6.5, 6.5)), 0.0, Stroke::new(unit, ink), StrokeKind::Middle);
++            let sheet = vec![at(6.0, 4.5), at(9.5, 4.5), at(11.5, 6.5), at(11.5, 11.5), at(6.0, 11.5)];
++            painter.painter.add(egui::Shape::convex_polygon(sheet, ink, Stroke::NONE));
+         }
+         ThumbBadge::Shape => {
+             let path = area.shrink(badge * CROSS_INSET_SHARE * 2.0);
+@@ -410,8 +417,11 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
          row = row.heading();
      }
  
@@ -2519,6 +2740,300 @@ index da793813f3..bb1891c52a 100644
      // A guide or a spine shows its glyph where a thumbnail would be, like a row that asks for no thumbnail.
      let glyph_only = !info.thumbnail || matches!(info.kind, LayerKind::Guide | LayerKind::Spine);
      let fit = if tiled { cx.tree.thumb_aspect(&LayerThumb::pixels(id.clone(), contents)) } else { None };
+@@ -420,7 +430,7 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+         let host = cx.thumbs;
+         let (layer, kind, badge) = (id.clone(), info.kind, info.thumb_badge);
+         let frame = kind == LayerKind::Frame;
+-        row = row.thumb(size, move |painter, rect| {
++        row = row.thumb_bare(shows_sign(kind)).thumb(size, move |painter, rect| {
+             let painted = paint_picture(host, &LayerThumb::pixels(layer, contents), painter, rect, &layer_picture());
+             if frame {
+                 paint_frame_cell(painter, rect, painted);
+@@ -466,9 +476,9 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+         if active && !bar {
+             match cx.selection.target {
+                 LayerPart::FilterMask => {}
+-                // The layer itself, a frame as a whole too: a thin line all round its first picture, the frame cell
+-                // (the reference application, photocraft#20347).
+-                LayerPart::Pixels | LayerPart::FrameShape => row = row.thumb_target(ThumbTarget::First).thumb_target_look(ThumbTargetLook::Ring),
++                // The layer itself, a frame as a whole too: corner brackets round its first picture, the frame cell,
++                // as round a mask.
++                LayerPart::Pixels | LayerPart::FrameShape => row = row.thumb_target(ThumbTarget::First),
+                 part => row = row.thumb_target(info.thumb(part).unwrap_or(ThumbTarget::First)),
+             }
+         }
+@@ -481,9 +491,8 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+         }
+     }
+ 
+-    // The first trailing item is the outermost: the lock closes the row, the effects disclosure sits inside it, and the
+-    // blend label is the first to drop out when the panel is narrow.
+-    row = lock_indicator(row, words, &info);
++    // The first trailing item is the outermost: the chevron of the effects closes the row, then the marks of filters and
++    // effects, the lock and the link. The blend mode shows in the block above the list only.
+     if info.has_effects || info.has_smart_filters {
+         let open = cx.tree.effects_open(id);
+         let pattern = if open { &words.collapse_effects } else { &words.expand_effects };
+@@ -501,12 +510,10 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+             row = row.part_drag(RowDragSpot::Trailing(badge), LayersDrag::new(cx.list, cx.document, vec![LayerRowKey::Effects(id.clone(), None)]));
+         }
+     }
++    row = lock_indicator(row, words, &info);
+     if info.linked {
+         row = row.trailing_icon(IconSpec::svg(IconId::new("link_layers")), words.linked.clone());
+     }
+-    if let Some(label) = info.blend_label.clone() {
+-        row = row.optional(label);
+-    }
+     if let Some(warning) = info.warning.clone() {
+         row = row.trailing_icon(IconSpec::svg(IconId::new("warning")), warning);
+     }
+diff --git a/crates/layers/src/ui/rows/mod.rs b/crates/layers/src/ui/rows/mod.rs
+index bca08196ab..91f6e2d5c8 100644
+--- a/crates/layers/src/ui/rows/mod.rs
++++ b/crates/layers/src/ui/rows/mod.rs
+@@ -6,14 +6,14 @@ pub(crate) mod stories;
+ use craft_behavior::{EditEvent, EditEvents, IconId};
+ use craft_theme::ControlSize;
+ use craft_ui::buttons::ToggleButton;
+-use craft_ui::contract::{Bind, Entry, Gap, NoValue, Outcome, Props as _, RowAlign, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec};
++use craft_ui::contract::{Bind, Entry, Gap, NoValue, Outcome, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec};
+ use craft_ui::form::Field;
+ use craft_ui::layout_components::{Row, Stack};
+ use craft_ui::pickers::Select;
+-use craft_ui::runtime::env::{Env, Label, UnitKind};
++use craft_ui::runtime::env::{Env, Label, UnitKind, with_env};
+ use craft_ui::runtime::focus::{self, FocusTarget};
+-use craft_ui::text::NumberField;
+-use egui::{Id, Response, Ui};
++use craft_ui::text::{NumberField, NumberLook};
++use egui::{Align, Id, Layout, Rect, Response, Ui, UiBuilder, pos2, vec2};
+ 
+ use super::tree::{LayerProperties, LockKind};
+ 
+@@ -105,6 +105,20 @@ pub struct BlendRows<'a> {
+     background_percent_hover_only: bool,
+ }
+ 
++/// The width the block takes in a panel with room for it: the select, a gap and Opacity with its field.
++const BLOCK_WIDTH: f32 = 228.0;
++/// The blend select's width there.
++const BLEND_WIDTH: f32 = 130.0;
++/// The gap after the select.
++const PAIR_GAP: f32 = 6.0;
++/// What a caption and its percent field take until they are measured.
++const PAIR_WIDTH: f32 = 92.0;
++/// Where the Lock caption starts.
++const LOCKS_START: f32 = 3.0;
++/// The two rows' height and the gap between them.
++const ROW_HEIGHT: f32 = 22.0;
++const ROW_GAP: f32 = 6.0;
++
+ /// What [`BlendRows::show`] returns.
+ #[derive(Debug)]
+ #[non_exhaustive]
+@@ -152,68 +166,87 @@ impl<'a> BlendRows<'a> {
+ 
+         let mut events = Vec::new();
+         let (mut opacity, mut fill) = (None, None);
++        // The reference application's block: the blend select, Opacity right after it, and under them the locks and Fill,
++        // its field under Opacity's. The two rows are packed at the start and keep their width in a wider panel.
+         let block = Stack::new().fill_width().show(ui, |ui, _| {
+-            // Opacity ends the blend row and Fill ends the lock row, as in Photoshop, so the two fields share one
+-            // column; the blend select takes the room before Opacity. A section gap keeps each caption with its field
+-            // rather than with the group before it.
+-            Row::new().fill_width().gap(Gap::Section).show(ui, |ui, _| {
+-                let blend_name = words.blend_mode.clone();
+-                let picked = Select::new(blend_name.clone(), Bind::given(props.blend_key.clone()), blend_modes)
+-                    .preview()
+-                    .sizing(Sizing::FillWidth)
+-                    .enabled(editable)
+-                    .tooltip(TooltipSpec::new(blend_name).disabled_text(unavailable.clone()))
+-                    .show(ui);
+-                events.extend(picked.events.into_iter().map(LayerPropertyEdit::Blend));
+-                let caption = words.opacity.clone();
+-                let field = percent_field(ui, &caption, props.opacity, editable, percent_tooltip(&caption));
+-                events.extend(field.edits.into_iter().map(LayerPropertyEdit::Opacity));
+-                opacity = Some((field.id, field.left_by_tab));
+-            });
++            let width = ui.available_width();
++            let width = if width.is_finite() { width } else { BLOCK_WIDTH };
++            let height = if locks { 2.0 * ROW_HEIGHT + ROW_GAP } else { ROW_HEIGHT };
++            let (room, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
++            let row = |at: f32, from: f32, to: f32| {
++                let top = room.top() + at * (ROW_HEIGHT + ROW_GAP);
++                Rect::from_min_max(pos2(room.left() + from, top), pos2(room.left() + to, top + ROW_HEIGHT))
++            };
++            let end = width.min(BLOCK_WIDTH);
++            // A caption and its field end the block: what the pair measured last time says where it starts.
++            let pair = |ui: &mut Ui, at: f32, name: &'static str, caption: &Label, value: f64| {
++                let id = ui.id().with(("percent-width", name));
++                let known = ui.data(|data| data.get_temp::<f32>(id));
++                let from = (end - known.unwrap_or(PAIR_WIDTH)).max(0.0);
++                let place = UiBuilder::new().id_salt(name).max_rect(row(at, from, width.max(end))).layout(Layout::left_to_right(Align::Center));
++                let mut place = ui.new_child(place);
++                let field = percent_field(&mut place, caption, value, editable, percent_tooltip(caption));
++                let measured = field.width;
++                if measured > 0.0 && known.is_none_or(|known| (known - measured).abs() > 0.5) {
++                    ui.data_mut(|data| data.insert_temp(id, measured));
++                    ui.ctx().request_repaint();
++                }
++                (field, from)
++            };
++            let (field, from) = pair(ui, 0.0, "opacity", &words.opacity, props.opacity);
++            let blend_name = words.blend_mode.clone();
++            let picked = Select::new(blend_name.clone(), Bind::given(props.blend_key.clone()), blend_modes)
++                .preview()
++                .enabled(editable)
++                .tooltip(TooltipSpec::new(blend_name).disabled_text(unavailable.clone()))
++                .id_salt("blend-mode")
++                .show_at(ui, row(0.0, 0.0, (from - PAIR_GAP).clamp(1.0, BLEND_WIDTH)));
++            events.extend(picked.events.into_iter().map(LayerPropertyEdit::Blend));
++            events.extend(field.edits.into_iter().map(LayerPropertyEdit::Opacity));
++            opacity = Some((field.id, field.left_by_tab));
+             if !locks {
+                 return;
+             }
+-            Row::new().fill_width().align(RowAlign::SpaceBetween).gap(Gap::Section).show(ui, |ui, _| {
+-                // The lock buttons' side label: it names the group, and each button keeps its own name.
+-                Field::new(words.lock.clone()).sizing(Sizing::Content).show(ui, |ui, _| {
+-                    // Small buttons that touch, as Photoshop's: the five fit beside Fill in a panel's width.
+-                    Row::new().gap(Gap::None).show(ui, |ui, _| {
+-                        let names = [&words.lock_transparency, &words.lock_pixels, &words.lock_position, &words.lock_artboard, &words.lock_all];
+-                        let icons = ["grid", "brush", "move", "scan", "lock"];
+-                        for ((kind, name), icon) in LockKind::ALL.into_iter().zip(names).zip(icons) {
+-                            let held = props.locks;
+-                            let included = kind != LockKind::All && held.all;
+-                            let unavailable = live && !props.locks_enabled;
+-                            let reason = if unavailable {
+-                                Some(&words.locks_unavailable)
+-                            } else if included {
+-                                Some(&words.all_included)
+-                            } else if kind == LockKind::Transparency && held.pixels {
+-                                Some(&words.transparency_included)
+-                            } else {
+-                                None
+-                            };
+-                            let name = name.clone();
+-                            let button = ToggleButton::new(name.clone(), Bind::given(held.get(kind) || included))
+-                                .icon(IconId::new(icon))
+-                                .icon_only()
+-                                .size(ControlSize::Sm)
+-                                .enabled(live && reason.is_none())
+-                                .tooltip(TooltipSpec::new(name).disabled_text(reason.map_or_else(|| no_layer.clone(), |reason| reason.clone())));
+-                            // Where the document takes no locks a screen reader hears why, not only the tooltip.
+-                            let button = if unavailable { button.description(words.locks_unavailable.as_str()) } else { button };
+-                            let button = button.show(ui);
+-                            if let Some(on) = button.value() {
+-                                events.push(LayerPropertyEdit::Lock { kind, on: *on });
+-                            }
++            let place = UiBuilder::new().id_salt("locks").max_rect(row(1.0, LOCKS_START, width)).layout(Layout::left_to_right(Align::Center));
++            let mut place = ui.new_child(place);
++            // The lock buttons' side label: it names the group, and each button keeps its own name.
++            Field::new(words.lock.clone()).sizing(Sizing::Content).show(&mut place, |ui, _| {
++                // Small buttons that touch, as Photoshop's: the five fit beside Fill in a panel's width.
++                Row::new().gap(Gap::None).show(ui, |ui, _| {
++                    let names = [&words.lock_transparency, &words.lock_pixels, &words.lock_position, &words.lock_artboard, &words.lock_all];
++                    let icons = ["grid", "brush", "move", "scan", "lock_filled"];
++                    for ((kind, name), icon) in LockKind::ALL.into_iter().zip(names).zip(icons) {
++                        let held = props.locks;
++                        let included = kind != LockKind::All && held.all;
++                        let unavailable = live && !props.locks_enabled;
++                        let reason = if unavailable {
++                            Some(&words.locks_unavailable)
++                        } else if included {
++                            Some(&words.all_included)
++                        } else if kind == LockKind::Transparency && held.pixels {
++                            Some(&words.transparency_included)
++                        } else {
++                            None
++                        };
++                        let name = name.clone();
++                        let button = ToggleButton::new(name.clone(), Bind::given(held.get(kind) || included))
++                            .icon(IconId::new(icon))
++                            .icon_only()
++                            .size(ControlSize::Sm)
++                            .enabled(live && reason.is_none())
++                            .tooltip(TooltipSpec::new(name).disabled_text(reason.map_or_else(|| no_layer.clone(), |reason| reason.clone())));
++                        // Where the document takes no locks a screen reader hears why, not only the tooltip.
++                        let button = if unavailable { button.description(words.locks_unavailable.as_str()) } else { button };
++                        let button = button.show(ui);
++                        if let Some(on) = button.value() {
++                            events.push(LayerPropertyEdit::Lock { kind, on: *on });
+                         }
+-                    });
++                    }
+                 });
+-                let caption = words.fill.clone();
+-                let field = percent_field(ui, &caption, props.fill, editable, percent_tooltip(&caption));
+-                events.extend(field.edits.into_iter().map(LayerPropertyEdit::Fill));
+-                fill = Some((field.id, field.left_by_tab));
+             });
++            let (field, _) = pair(ui, 1.0, "fill", &words.fill, props.fill);
++            events.extend(field.edits.into_iter().map(LayerPropertyEdit::Fill));
++            fill = Some((field.id, field.left_by_tab));
+         });
+         // Tab and Shift+Tab off one of the two fields go to the other, not to the next stop in the panel.
+         if let (Some((opacity, off_opacity)), Some((fill, off_fill))) = (opacity, fill) {
+@@ -235,30 +268,40 @@ struct PercentField {
+     id: Id,
+     /// Tab or Shift+Tab moved the focus off the field in this pass.
+     left_by_tab: bool,
++    /// How wide the caption and the field stand together.
++    width: f32,
+ }
+ 
+ /// A 0 to 100 % field with its pop-up slider and a caption that scrubs it. It shows and commits whole percents ("70%"),
+ /// as the reference application's Opacity and Fill do: a typed fraction rounds to the nearest whole percent, and a
+ /// double-click, which selects a word, selects the whole value (photocraft#19893).
+ fn percent_field(ui: &mut Ui, caption: &Label, value: f64, enabled: bool, tooltip: TooltipSpec) -> PercentField {
+-    let mut out = PercentField { edits: EditEvents::new(), id: Id::NULL, left_by_tab: false };
+-    Field::new(caption.clone()).side(SideLabel::new().scrub(true)).sizing(Sizing::Content).show(ui, |ui, _| {
+-        let field = NumberField::new(caption.clone(), Bind::given(Some(value)))
+-            .range(0.0..=100.0)
+-            .unit_kind(UnitKind::Percent)
+-            .commit_decimals(0)
+-            .commit_typed(true)
+-            .pointer_caret_on_focus(true)
+-            .popup_slider(0.0..=100.0)
+-            .scrub_by_label()
+-            .enabled(enabled)
+-            .tooltip(tooltip.clone())
+-            .show(ui);
+-        out = PercentField {
+-            id: field.response.id,
+-            left_by_tab: field.edit.left_by_tab.is_some(),
+-            edits: field.edit.events.map(|typed| typed.unwrap_or(value)),
+-        };
++    let mut out = PercentField { edits: EditEvents::new(), id: Id::NULL, left_by_tab: false, width: 0.0 };
++    // The percentage reads as one text from the field's start, "100%", in the interface face.
++    let look = |set: &mut craft_ui::runtime::env::Overrides| {
++        set.values.set(NumberLook::Inline);
++    };
++    let shown = with_env(ui, look, |ui| {
++        Field::new(caption.clone()).side(SideLabel::new().scrub(true)).sizing(Sizing::Content).show(ui, |ui, _| {
++            let field = NumberField::new(caption.clone(), Bind::given(Some(value)))
++                .range(0.0..=100.0)
++                .unit_kind(UnitKind::Percent)
++                .commit_decimals(0)
++                .commit_typed(true)
++                .pointer_caret_on_focus(true)
++                .popup_slider(0.0..=100.0)
++                .scrub_by_label()
++                .enabled(enabled)
++                .tooltip(tooltip.clone())
++                .show(ui);
++            out = PercentField {
++                id: field.response.id,
++                left_by_tab: field.edit.left_by_tab.is_some(),
++                edits: field.edit.events.map(|typed| typed.unwrap_or(value)),
++                width: 0.0,
++            };
++        })
+     });
++    out.width = shown.output.rect.width();
+     out
+ }
 diff --git a/crates/ui-canvas/src/canvas/full_window.rs b/crates/ui-canvas/src/canvas/full_window.rs
 index ac358f8cf3..98aeba5911 100644
 --- a/crates/ui-canvas/src/canvas/full_window.rs
@@ -2584,8 +3099,94 @@ index ac358f8cf3..98aeba5911 100644
          // The dialog covers the window's top, where macOS draws the traffic lights over the content: the title row
          // starts clear of them, as the shell's title bar does.
          let mut room = ui.available_rect_before_wrap();
+diff --git a/crates/ui-contract/icons/lucide/eye.svg b/crates/ui-contract/icons/lucide/eye.svg
+index e5e78706b2..1bccc48743 100644
+--- a/crates/ui-contract/icons/lucide/eye.svg
++++ b/crates/ui-contract/icons/lucide/eye.svg
+@@ -10,5 +10,5 @@
+   stroke-linejoin="round"
+ >
+   <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+-  <circle cx="12" cy="12" r="3" />
++  <circle cx="12" cy="12" r="2.6" fill="currentColor" />
+ </svg>
+diff --git a/crates/ui-contract/src/primitives/mod.rs b/crates/ui-contract/src/primitives/mod.rs
+index 15f17cf223..2f0a8369a3 100644
+--- a/crates/ui-contract/src/primitives/mod.rs
++++ b/crates/ui-contract/src/primitives/mod.rs
+@@ -57,6 +57,7 @@ pub use kit::{
+ };
+ pub use marker::{Marker, MarkerSize};
+ pub use paint_slot::PaintSlot;
++pub(crate) use pointer_art::is_clip_pointer;
+ pub use pointer_art::{DrawingCursorLook, painted_image};
+ pub use reset_mark::ResetMark;
+ pub use rule::{RectSide, Rule, RuleKind};
+diff --git a/crates/ui-contract/src/primitives/pointer_art.rs b/crates/ui-contract/src/primitives/pointer_art.rs
+index c16e1dbd22..b1e26b9d5c 100644
+--- a/crates/ui-contract/src/primitives/pointer_art.rs
++++ b/crates/ui-contract/src/primitives/pointer_art.rs
+@@ -13,7 +13,7 @@ use crate::style::Ink;
+ use crate::style::UiTokens;
+ pub(crate) use art::Art;
+ use art::Mark;
+-use craft_behavior::{CountMark, CursorBadge, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
++use craft_behavior::{CountMark, CursorBadge, IconId, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
+ use craft_i18n::Direction;
+ use egui::{Color32, Pos2, Rect, Stroke, Vec2};
+ use std::cell::RefCell;
+@@ -133,6 +133,7 @@ pub(crate) fn pointer_art(env: &Env, cursor: &PaintedCursor, closed: bool, marks
+         PaintedCursor::Resize { dir, .. } => double_arrows(&pen, &[unit(*dir, Vec2::X)]),
+         PaintedCursor::NotAllowed => not_allowed(&pen),
+         PaintedCursor::Zoom { out, .. } => zoom(&pen, *out),
++        PaintedCursor::Tool { icon, .. } if is_clip_pointer(icon) => clip_pointer(&pen, icon.name() == CLIP_RELEASE),
+         PaintedCursor::Tool { icon, hotspot, badge, .. } => {
+             let side = if monochrome { ICON_UNITS } else { env.tokens.size.icon.md };
+             let icon = SvgIcon::of(&env.tokens, env.direction, side, icon, Mirror::Auto);
+@@ -162,6 +163,41 @@ pub(crate) fn pointer_art(env: &Env, cursor: &PaintedCursor, closed: bool, marks
+     pen.art.into_inner()
+ }
+ 
++/// The icons that stand for the two clipping pointers.
++const CLIP_BELOW: &str = "clip_below";
++const CLIP_RELEASE: &str = "clip_release";
++
++/// Whether `icon` names a clipping pointer, which has a drawing of its own.
++pub(crate) fn is_clip_pointer(icon: &IconId) -> bool {
++    matches!(icon.name(), CLIP_BELOW | CLIP_RELEASE)
++}
++
++/// The pointer between two layers while a click there clips the upper one: a black arrow bent down to the line, its tip
++/// on the pointer, and a white sheet at its side. While the click releases the layer, a stroke crosses the arrow out.
++/// Provenance: our own drawing, made here from lines, a triangle and a square.
++fn clip_pointer(pen: &Pen, release: bool) {
++    let (ink, paper) = (Color32::BLACK, Color32::WHITE);
++    for (grow, color) in [(1.0, paper), (0.0, ink)] {
++        let line = Stroke::new(2.0 + 2.0 * grow, color);
++        pen.push(Mark::Line(v([-1.0 - grow, -11.0]), v([4.5 + grow, -11.0]), line));
++        pen.push(Mark::Line(v([0.0, -11.0]), v([0.0, -4.0]), line));
++        pen.push(Mark::Polygon(vec![v([-4.0, -5.0]), v([4.0, -5.0]), v([0.0, 0.0])], color, Stroke::new(2.0 * grow, color)));
++    }
++    if release {
++        for (grow, color) in [(1.0, paper), (0.0, ink)] {
++            pen.push(Mark::Line(
++                v([-6.5 - grow * 0.7, -12.5 - grow * 0.7]),
++                v([6.0 + grow * 0.7, 0.5 + grow * 0.7]),
++                Stroke::new(1.6 + 2.0 * grow, color),
++            ));
++        }
++    }
++    let sheet = Rect::from_center_size(v([13.0, -8.0]).to_pos2(), Vec2::splat(12.0));
++    for (shrink, color) in [(0.0, paper), (1.0, ink), (2.5, paper)] {
++        pen.push(Mark::Block(sheet.shrink(shrink), 0.0, color));
++    }
++}
++
+ /// The alpha of a toned brush ring's halo (about 25 %): faint, so the ring reads as black or white, yet it keeps the
+ /// ring visible over its own colour.
+ const TONED_HALO_ALPHA: u8 = 64;
 diff --git a/crates/ui-contract/src/runtime/cursor.rs b/crates/ui-contract/src/runtime/cursor.rs
-index 71c6bc831b..a6812c1d24 100644
+index 71c6bc831b..0f0648b2bd 100644
 --- a/crates/ui-contract/src/runtime/cursor.rs
 +++ b/crates/ui-contract/src/runtime/cursor.rs
 @@ -7,7 +7,7 @@ use crate::runtime::egui::{output, pass, viewports};
@@ -2605,7 +3206,7 @@ index 71c6bc831b..a6812c1d24 100644
          state.requests.clear();
          state.regions.clear();
          state.region = region;
-@@ -161,6 +162,50 @@ pub(crate) fn end_pass(ctx: &Context) {
+@@ -161,6 +162,52 @@ pub(crate) fn end_pass(ctx: &Context) {
      }
  }
  
@@ -2616,6 +3217,8 @@ index 71c6bc831b..a6812c1d24 100644
 +    let Cursor::Painted(painted) = &cursor else { return cursor };
 +    let (base, badge) = match painted {
 +        PaintedCursor::Crosshair | PaintedCursor::PreciseCrosshair | PaintedCursor::FourDots => (CursorIcon::Crosshair, None),
++        // The clipping pointer of the line between two layers says what a click there does: it keeps its drawing.
++        PaintedCursor::Tool { icon, .. } if crate::primitives::is_clip_pointer(icon) => return cursor,
 +        PaintedCursor::Tool { badge, .. } => (CursorIcon::Crosshair, *badge),
 +        PaintedCursor::PointerTool { pointer: PointerGlyph::Crosshair, badge, .. } => (CursorIcon::Crosshair, *badge),
 +        PaintedCursor::PointerTool { badge, .. } => (CursorIcon::Default, *badge),
@@ -2687,17 +3290,70 @@ index c59cd81af5..a194f2e002 100644
              bar.column().show_footer(ui).picked
          } else if content.is_some() && !across {
 diff --git a/crates/ui-panels/src/sections/footer.rs b/crates/ui-panels/src/sections/footer.rs
-index 723ab648e3..75ce7ad3f7 100644
+index 723ab648e3..3ef3233c2f 100644
 --- a/crates/ui-panels/src/sections/footer.rs
 +++ b/crates/ui-panels/src/sections/footer.rs
-@@ -1053,6 +1053,7 @@ impl FooterBar {
+@@ -1052,7 +1052,10 @@ impl FooterBar {
+                     for at in order {
                          let button = &buttons[at];
                          let variant = match button.role {
-                             DialogRole::Accept if look == DialogButtonLook::Pill => crate::buttons::PILL_ACCEPT,
+-                            DialogRole::Accept if look == DialogButtonLook::Pill => crate::buttons::PILL_ACCEPT,
++                            // Buttons in a column beside the body are outlined alike, the accepting one first.
++                            DialogRole::Accept if look == DialogButtonLook::Pill && !column => crate::buttons::PILL_ACCEPT,
++                            DialogRole::Accept if look == DialogButtonLook::Pill => crate::buttons::PILL_OUTLINE,
 +                            DialogRole::Accept if look == DialogButtonLook::Quiet => crate::buttons::PILL_OUTLINE,
                              DialogRole::Accept if footer_look != DialogFooterLook::Start || button.accented => Variant::PRIMARY,
                              DialogRole::Destructive => Variant::DANGER,
                              // Production shows Cancel and Don't Save as plain text beside the accented answer.
+diff --git a/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs b/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs
+index 0d0b0dd71f..b791b62d7f 100644
+--- a/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs
++++ b/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs
+@@ -452,6 +452,10 @@ pub struct ParamDialog<'a> {
+     /// Whether the dialog has the Preview check box: the host previews its values while the box is on.
+     #[prop]
+     previews: bool,
++    /// A dialog that [`previews`](ParamDialog::previews) always does: it shows no Preview check box and leaves its
++    /// buttons where the caller stands them.
++    #[prop]
++    always_previews: bool,
+     /// The Preview check box's value; without it the dialog keeps it, and every open starts with the box on.
+     #[prop]
+     preview_on: Option<Bind<'a, bool>>,
+@@ -601,6 +605,7 @@ impl<'a> ParamDialog<'a> {
+             enter_confirms: true,
+             opens_on_field: false,
+             previews: false,
++            always_previews: false,
+             preview_on: None,
+             preview: None,
+             preview_pager: None,
+@@ -755,6 +760,7 @@ impl<'a> ParamDialog<'a> {
+             enter_confirms,
+             opens_on_field,
+             previews,
++            always_previews,
+             preview_on,
+             preview,
+             preview_pager,
+@@ -841,7 +847,7 @@ impl<'a> ParamDialog<'a> {
+         if let Some(open) = open {
+             form = form.opened(open);
+         }
+-        if previews {
++        if previews && !always_previews {
+             form = form.preview(preview_on).button_place(layout.button_place());
+         }
+         // The pane shows only in a dialog that previews.
+@@ -1043,7 +1049,7 @@ impl<'a> ParamDialog<'a> {
+             result,
+             rows,
+             values: shown.value,
+-            preview_on: shown.preview_on,
++            preview_on: shown.preview_on || (previews && always_previews),
+             comparing: shown.comparing,
+             preview_click: shown_preview.clicked,
+             action,
 diff --git a/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs b/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs
 index d06effe72b..5caba183df 100644
 --- a/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs
@@ -3022,6 +3678,298 @@ index 44f6e40359..2855c37081 100644
  }
  
  fn pill_outline_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
+diff --git a/crates/ui-widgets/src/controls/disclosure.rs b/crates/ui-widgets/src/controls/disclosure.rs
+index 16ff31972c..da12cbc283 100644
+--- a/crates/ui-widgets/src/controls/disclosure.rs
++++ b/crates/ui-widgets/src/controls/disclosure.rs
+@@ -19,9 +19,8 @@ const ARM: f32 = 0.1;
+ /// The submenu arrow's base and depth, as shares of the glyph rect's side.
+ const ARROW_BASE: f32 = 0.55;
+ const ARROW_DEPTH: f32 = 0.35;
+-/// The disclosure triangle's base and depth, as shares of the glyph rect's side.
+-const TRIANGLE_BASE: f32 = 0.52;
+-const TRIANGLE_DEPTH: f32 = 0.31;
++/// The arms of the chevron that unfolds in place, a little larger than a field's.
++const DISCLOSURE_ARM: f32 = 0.115;
+ 
+ /// Which arrow a [`DisclosureGlyph`] draws.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, crate::contract::MemoProps)]
+@@ -87,7 +86,7 @@ impl DisclosureGlyph {
+ 
+     /// Whether the arrow is a filled shape rather than a stroked chevron.
+     const fn filled(&self) -> bool {
+-        !matches!(self.form, ArrowForm::Dropdown)
++        matches!(self.form, ArrowForm::Submenu)
+     }
+ 
+     /// The icon of the arrow after the text of a picker's face or a field with a list: the chevron. A component reads
+@@ -127,11 +126,10 @@ impl DisclosureGlyph {
+         let flip = if rtl { -1.0 } else { 1.0 };
+         let center = rect.center();
+         let points: [Vec2; 3] = if self.filled() {
+-            let (base, depth) = if self.form == ArrowForm::Submenu { (ARROW_BASE, ARROW_DEPTH) } else { (TRIANGLE_BASE, TRIANGLE_DEPTH) };
+-            let (half, depth) = (side * base / 2.0, side * depth / 2.0);
++            let (half, depth) = (side * ARROW_BASE / 2.0, side * ARROW_DEPTH / 2.0);
+             [Vec2::new(-depth, -half), Vec2::new(depth, 0.0), Vec2::new(-depth, half)]
+         } else {
+-            let arm = side * ARM;
++            let arm = side * if self.form == ArrowForm::Disclosure { DISCLOSURE_ARM } else { ARM };
+             [Vec2::new(-arm, -arm * 2.0), Vec2::new(arm, 0.0), Vec2::new(-arm, arm * 2.0)]
+         };
+         points
+diff --git a/crates/ui-widgets/src/list/row.rs b/crates/ui-widgets/src/list/row.rs
+index 82081fcb50..aa0c6a256c 100644
+--- a/crates/ui-widgets/src/list/row.rs
++++ b/crates/ui-widgets/src/list/row.rs
+@@ -622,6 +622,8 @@ pub struct ListRow<'a> {
+     pub(super) fit: Option<ThumbAspect>,
+     /// Fitted thumbnails stand the row as tall as their box, not their tallest picture (`thumb_box_high`).
+     pub(super) fit_box_high: bool,
++    /// The first thumbnail's slot has no frame (`thumb_bare`).
++    pub(super) bare_first: bool,
+     pub(super) first: Option<ThumbPaint<'a>>,
+     pub(super) extras: Vec<Thumb<'a>>,
+     /// The thumbnails the row's editing is aimed at: one target, or several together (`[ThumbTarget; N]`), framed
+@@ -794,6 +796,7 @@ impl<'a> ListRow<'a> {
+             thumb_aspect: ThumbAspect::SQUARE,
+             fit: None,
+             fit_box_high: false,
++            bare_first: false,
+             first: None,
+             extras: Vec::new(),
+             targets: ThumbTargets::default(),
+@@ -1023,6 +1026,13 @@ impl<'a> ListRow<'a> {
+         self
+     }
+ 
++    /// The first thumbnail's slot draws no frame: a layer whose slot holds a small sign of its kind, not a picture.
++    #[must_use]
++    pub fn thumb_bare(mut self, bare: bool) -> Self {
++        self.bare_first = bare;
++        self
++    }
++
+     /// A thumbnail after the first and any earlier extra ones, of the same size and frame (a layer's mask). Extra
+     /// thumbnails never drop out for width: the label is cut first. Nothing is drawn without a first thumbnail.
+     #[must_use]
+diff --git a/crates/ui-widgets/src/list/row/paint.rs b/crates/ui-widgets/src/list/row/paint.rs
+index 440584024a..d14a68a517 100644
+--- a/crates/ui-widgets/src/list/row/paint.rs
++++ b/crates/ui-widgets/src/list/row/paint.rs
+@@ -18,6 +18,15 @@ use craft_behavior::{Flow, IconId, Mixed, PartRef};
+ use craft_theme::{ControlSize, Stateful, States};
+ use egui::{CornerRadius, Pos2, Rect, Vec2};
+ 
++/// How far each arm of a target's corner brackets runs, as a share of the framed side.
++const BRACKET_SHARE: f32 = 0.33;
++/// Half the width of the chevron that unfolds a layer's effects.
++const FOLD_ARM: f32 = 3.5;
++/// The empty box of a hidden layer's eye cell, as a share of the eye.
++const OFF_BOX_SHARE: f32 = 0.7;
++/// How far before the end of its slot the clipping arrow's stem stands.
++const CLIP_STEM: f32 = 7.0;
++
+ impl ListRow<'_> {
+     /// Whether the trailing part `key` shows: a `revealed` one only on a hovered or `selected` row, while it has focus
+     /// or while the menu it opens is open. A part that does not show is neither painted nor exposed.
+@@ -68,6 +77,16 @@ impl ListRow<'_> {
+                         TrailingFace::Icon(icon) => {
+                             ui.face(key, IconButton::new(icon.clone()).focusable(false).enabled(*enabled).glyphs(GlyphRole::PanelRail))
+                         }
++                        // A layer's effects unfold under a fine chevron: up while they show, down while they are closed.
++                        TrailingFace::Disclosure { open } if self.layer => {
++                            let (at, up) = (slot.center(), if *open { 1.0 } else { -1.0 });
++                            let path = vec![
++                                at + Vec2::new(-FOLD_ARM, 0.5 * FOLD_ARM * up),
++                                at + Vec2::new(0.0, -0.5 * FOLD_ARM * up),
++                                at + Vec2::new(FOLD_ARM, 0.5 * FOLD_ARM * up),
++                            ];
++                            ui.draw().stroke(&PaintShape::Path(path), StrokeWidth::Thin, cx.resolve(&cx.style.text.color));
++                        }
+                         TrailingFace::Disclosure { open } => ui.face(key, Disclosure::new(Bind::given(*open)).node(false).enabled(*enabled)),
+                         TrailingFace::Strong(text) => {
+                             let part = StateSet::new(if *enabled { State::Rest } else { State::Disabled }, Flags::empty(), StateMix::REST);
+@@ -84,7 +103,8 @@ impl ListRow<'_> {
+     }
+ 
+     pub(super) fn paint_toggles(&self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>, placed: &Placed) {
+-        let icon = cx.style.sizes.mark;
++        // A layer's sub-rows show their eyes as large as the layers do.
++        let icon = if self.layer { cx.style.sizes.icon } else { cx.style.sizes.mark };
+         for (at, cell) in &placed.toggles {
+             let toggle = &self.toggles[*at];
+             let part = TOGGLE.at(*at as u64);
+@@ -101,7 +121,8 @@ impl ListRow<'_> {
+                 }
+                 ToggleFace::Icons { on, off } => {
+                     if toggle.off_box && toggle.state == ToggleState::Off {
+-                        let r = PaintShape::Rect(Rect::from_center_size(cell.center(), Vec2::splat(icon)), CornerRadius::ZERO);
++                        let side = if self.layer { (icon * OFF_BOX_SHARE).round() } else { icon };
++                        let r = PaintShape::Rect(Rect::from_center_size(cell.center(), Vec2::splat(side)), CornerRadius::ZERO);
+                         let draw = ui.draw();
+                         draw.fill(&r, cx.style.toggle_box_fill);
+                         draw.stroke(&r, StrokeWidth::Thin, cx.style.toggle_box);
+@@ -117,6 +138,8 @@ impl ListRow<'_> {
+                             spec.ink(Ink::OnDark)
+                         } else if toggle.state == ToggleState::On && toggle.on_tone != craft_theme::variant::Tone::Neutral {
+                             spec.color(ui.with_style(cx.resolved.variant, |scx| scx.tone(toggle.on_tone)))
++                        } else if self.layer && toggle.state == ToggleState::On {
++                            spec.color(cx.resolve(&cx.style.text.color))
+                         } else {
+                             spec.color(glyph_ink(cx, part, toggle.state == ToggleState::On))
+                         };
+@@ -131,7 +154,6 @@ impl ListRow<'_> {
+         let style = cx.style;
+         let frame = style.sizes.thumb_frame;
+         let outset = style.sizes.tight;
+-        let arm = style.sizes.gap;
+         let rects: Vec<Rect> = placed.first.into_iter().chain(placed.extras.iter().map(|(thumb, _)| *thumb)).collect();
+         let mut paints = self.first.take().into_iter().map(Some).chain(self.extras.iter_mut().map(|extra| extra.paint.take()));
+         for (at, thumb) in rects.iter().enumerate() {
+@@ -139,7 +161,9 @@ impl ListRow<'_> {
+                 let _ = ui.child(("thumb", at), thumb.shrink(frame), RowThumb::new(paint));
+             }
+             // The frame is the slot's square edge, and the picture fills the slot inside it.
+-            ui.draw().stroke(&PaintShape::Rect(*thumb, CornerRadius::ZERO), StrokeWidth::Thin, style.thumb_frame);
++            if at > 0 || !self.bare_first {
++                ui.draw().stroke(&PaintShape::Rect(*thumb, CornerRadius::ZERO), StrokeWidth::Thin, style.thumb_frame);
++            }
+         }
+         // Adjacent targets are one target together (a frame and its content): one set of brackets frames them all.
+         let mut at = 0;
+@@ -163,10 +187,11 @@ impl ListRow<'_> {
+                 continue;
+             }
+             let r = framed.expand(outset);
++            let arm = r.size() * BRACKET_SHARE;
+             for (corner, dx, dy) in
+                 [(r.left_top(), 1.0, 1.0), (r.right_top(), -1.0, 1.0), (r.right_bottom(), -1.0, -1.0), (r.left_bottom(), 1.0, -1.0)]
+             {
+-                let path = vec![corner + Vec2::new(arm * dx, 0.0), corner, corner + Vec2::new(0.0, arm * dy)];
++                let path = vec![corner + Vec2::new(arm.x * dx, 0.0), corner, corner + Vec2::new(0.0, arm.y * dy)];
+                 draw.stroke(&PaintShape::Path(path), StrokeWidth::Medium, ink);
+             }
+         }
+@@ -177,10 +202,8 @@ impl ListRow<'_> {
+             if !*linked && !shows_unlinked(&cx.part_state(LINK.at(at as u64))) {
+                 continue;
+             }
+-            let id = IconId::new(if *linked { "link" } else { "unlink" });
+-            let side = Rect::from_center_size(slot.center(), Vec2::splat(style.sizes.icon));
+             let color = glyph_ink(cx, LINK.at(at as u64), *linked);
+-            ui.draw().icon(side, &IconSpec::svg(id).color(color));
++            draw_chain(&ui.draw(), slot.center(), *linked, color);
+         }
+     }
+ 
+@@ -519,11 +542,25 @@ fn glyph_ink(cx: &Cx<'_, ListRow<'_>>, part: PartRef, on: bool) -> StyleColor {
+     StateSet::new(cell.state, row.flags, StateMix::new(cell.t.hover, cell.t.press, row.t.on)).resolve(&look.color)
+ }
+ 
+-/// The down-right clipping mark: a stem down from the top, then a leg toward the reading end with an arrowhead.
++/// The clipping mark, a small arrow bent down toward the layer below that ends a few points before the thumbnail: a
++/// short bar on top, a stem down from its start and a filled head.
+ pub(super) fn draw_clip_arrow(draw: &Draw<'_>, slot: Rect, rtl: bool, ink: StyleColor) {
+-    let side = slot.width().min(slot.height());
+-    let square = Rect::from_center_size(slot.center(), Vec2::splat(side));
+-    let at = |x: f32, y: f32| Pos2::new(if rtl { square.right() - x * side } else { square.left() + x * side }, square.top() + y * side);
+-    draw.stroke(&PaintShape::Path(vec![at(0.2, 0.2), at(0.2, 0.7), at(0.8, 0.7)]), StrokeWidth::Medium, ink);
+-    draw.stroke(&PaintShape::Path(vec![at(0.6, 0.45), at(0.85, 0.7), at(0.6, 0.95)]), StrokeWidth::Medium, ink);
++    let mirror = if rtl { -1.0 } else { 1.0 };
++    let stem = Pos2::new(if rtl { slot.left() + CLIP_STEM } else { slot.right() - CLIP_STEM }, slot.center().y.round() + 0.5);
++    let at = |x: f32, y: f32| stem + Vec2::new(x * mirror, y);
++    draw.stroke(&PaintShape::Path(vec![at(4.0, -4.0), at(0.0, -4.0), at(0.0, 2.0)]), StrokeWidth::Medium, ink);
++    draw.fill(&PaintShape::Polygon(vec![at(-3.0, 1.0), at(3.0, 1.0), at(0.0, 4.5)]), ink);
++}
++
++/// The chain between a layer and its mask: two upright links and, while it is `linked`, the bar that joins them.
++fn draw_chain(draw: &Draw<'_>, center: Pos2, linked: bool, ink: StyleColor) {
++    let gap = if linked { 0.0 } else { 1.0 };
++    let link = Vec2::new(5.0, 6.0);
++    for up in [-1.0, 1.0] {
++        let rect = Rect::from_center_size(center + Vec2::new(0.0, up * (4.0 + gap)), link);
++        draw.stroke(&PaintShape::Rect(rect, CornerRadius::same(2)), StrokeWidth::Medium, ink);
++    }
++    if linked {
++        draw.stroke(&PaintShape::Path(vec![center - Vec2::new(0.0, 3.0), center + Vec2::new(0.0, 3.0)]), StrokeWidth::Medium, ink);
++    }
+ }
+diff --git a/crates/ui-widgets/src/list/row/placement.rs b/crates/ui-widgets/src/list/row/placement.rs
+index 16b1c57cc5..21e376c417 100644
+--- a/crates/ui-widgets/src/list/row/placement.rs
++++ b/crates/ui-widgets/src/list/row/placement.rs
+@@ -19,6 +19,8 @@ use egui::{CornerRadius, Pos2, Rect, Vec2};
+ 
+ /// The label's least width, in control heights, before the indent and the optional items give way.
+ const MIN_LABEL_HEIGHTS: f32 = 3.0;
++/// The column of the chevron that unfolds a layer's effects, at the row's end.
++const FOLD_WIDTH: f32 = 10.0;
+ 
+ /// The sizes a row takes from its control size and the tokens.
+ #[derive(Clone, Copy, Debug, PartialEq)]
+@@ -505,6 +507,7 @@ impl ListRow<'_> {
+         let width = |item: &TrailingItem| match item {
+             TrailingItem::Text { text, strong, .. } => text_width(&trailing_run(text, *strong)),
+             TrailingItem::Part { face: TrailingFace::Strong(text), .. } => text_width(&trailing_run(text, true)),
++            TrailingItem::Part { face: TrailingFace::Disclosure { .. }, .. } if self.layer => FOLD_WIDTH,
+             TrailingItem::Icon { .. } | TrailingItem::Part { .. } => sizes.icon,
+             TrailingItem::Hosted(hosted) => hosted.size.map_or(0.0, |size| size.ideal.x),
+         };
+@@ -668,6 +671,18 @@ impl ListRow<'_> {
+         let sizes = if self.thumbnails_only {
+             bare = Sizes { pad: 0.0, min_label: 0.0, trailing_pad: 0.0, ..*sizes };
+             &bare
++        } else if self.layer {
++            // The Layers panel's own columns: the chevron of the effects closes the row, every other mark stands before
++            // the chevron's column whether or not the row has one, and a sub-row starts right after its eye.
++            let folds =
++                matches!(self.trailing.first().map(|first| &first.item), Some(TrailingItem::Part { face: TrailingFace::Disclosure { .. }, .. }));
++            let pad = match () {
++                _ if !self.sub_row => sizes.pad,
++                _ if self.shows_thumbs(sizes) => 0.0,
++                _ => sizes.tight,
++            };
++            bare = Sizes { pad, trailing_pad: if folds { 0.0 } else { FOLD_WIDTH + sizes.gap }, ..*sizes };
++            &bare
+         } else {
+             sizes
+         };
+@@ -688,7 +703,8 @@ impl ListRow<'_> {
+         let band = flow.span(lead, band_width);
+         let inner = Flow::new(band, rtl);
+         let leading = self.leading(sizes, widths);
+-        let leading_width = leading.map_or(0.0, |side| side + sizes.gap);
++        let name_gap = if self.layer && self.shows_thumbs(sizes) { 2.0 * sizes.gap } else { sizes.gap };
++        let leading_width = leading.map_or(0.0, |side| side + name_gap);
+         let disclosure = if self.keeps_disclosure() { sizes.icon } else { 0.0 };
+         let marker = match () {
+             _ if !self.clipped => 0.0,
+diff --git a/crates/ui-widgets/src/list/row/show.rs b/crates/ui-widgets/src/list/row/show.rs
+index 64fbb9f090..7afec1b138 100644
+--- a/crates/ui-widgets/src/list/row/show.rs
++++ b/crates/ui-widgets/src/list/row/show.rs
+@@ -21,7 +21,9 @@ use crate::primitives::{DocRun, DocText, Draw, PaintShape, RectSide, RuleKind, S
+ use crate::runtime::commands::FireSource;
+ use crate::runtime::env::{Label, WordTemplate};
+ use crate::style::{DataColor, Flags, IconLook, StyleColor, StyleCx, SurfaceLook, TextLook, UiTokens};
+-use craft_behavior::{ColumnKey, Metrics, NavShape, PartKey, PartRef, PointerButton, PressPhase, Proposal, Roving, Sense};
++use craft_behavior::{
++    ColumnKey, Cursor, CursorIcon, CursorPriority, Metrics, NavShape, PartKey, PartRef, PointerButton, PressPhase, Proposal, Roving, Sense,
++};
+ use craft_keymap::Mods;
+ use craft_theme::variant::{Emphasis, Tone};
+ use craft_theme::{Rgba, Stateful, States, TypeRole, Variant, over};
+@@ -665,6 +667,10 @@ impl Component for ListRow<'_> {
+                 }
+             }
+         }
++        if self.layer && cx.response.hovered() {
++            // A layer is picked up as well as clicked: the pointer over it is the pointing hand.
++            crate::runtime::cursor::request(&cx.ctx, Cursor::System(CursorIcon::PointingHand), CursorPriority::Hover);
++        }
+         let show_icon = self.shows_icon(sizes);
+         self.paint_toggles(ui, cx, &placed);
+         let ink = cx.resolve(&style.text.color);
 diff --git a/crates/ui-widgets/src/menu/bar.rs b/crates/ui-widgets/src/menu/bar.rs
 index 54d2b18347..92e742f363 100644
 --- a/crates/ui-widgets/src/menu/bar.rs
