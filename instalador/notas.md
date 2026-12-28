@@ -3,3 +3,5 @@
 **Instalar:** descargá `Instalador-PhotoCraft-PS.exe`, cerrá el programa si está abierto y ejecutalo. Incluye el programa, el tema y la configuración de la interfaz. Si ya había una configuración, guarda un respaldo.
 
 El archivo no está firmado, así que Windows puede mostrar un aviso de editor desconocido.
+
+**Novedades:** en [CHANGELOG.md](https://github.com/razeedesigns-cloud/photocraft-ps/blob/main/CHANGELOG.md) está qué cambió en cada actualización.
