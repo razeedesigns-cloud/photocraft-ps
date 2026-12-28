@@ -156,8 +156,16 @@ def pista():
 lugar = pista(); print('PISTA', lugar, flush=True)
 if lugar:
     x0, y0 = lugar[0] - 17, lugar[1] - 87 - 23
-    raton(x0 + 17 + 102, y0 + 87 + 47 + 26, x0 + 17 + 150); listo(); d.dialogos(); d.foto('57-warp-arrastre')
-    raton(x0 + 140, y0 + 12); listo(); d.foto('58-warp-lista'); d.tecla('Escape')
+    def lento(x, y, hasta=None):
+        u32.SetCursorPos(int(x), int(y)); time.sleep(4); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(3)
+        for i in range(1, 7 if hasta else 0): u32.SetCursorPos(int(x + (hasta - x) * i / 6), int(y)); u32.mouse_event(1, 0, 0, 0, 0); time.sleep(1)
+        u32.mouse_event(4, 0, 0, 0, 0); listo()
+    def valor(): return ((d.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0].get('fields') or {}).get('horizontalDistortion')
+    for intento in range(3):
+        lento(x0 + 17 + 102, y0 + 87 + 47 + 26, x0 + 17 + 150); v = valor(); print('ARRASTRE', intento, v, flush=True)
+        if v: break
+    assert v, 'el control deslizante no responde'
+    d.foto('57-warp-arrastre'); lento(x0 + 140, y0 + 12); d.foto('58-warp-lista'); d.tecla('Escape')
     for e in ('flag', 'fisheye', 'twist'): ajustar(d, {'style': e, 'bend': 50, 'horizontalDistortion': 0}); listo(16); d.foto(f'59-warp-{e}')
     ajustar(d, {'style': 'arch', 'bend': 40}); listo(8)
 di = (d.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]
