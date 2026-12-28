@@ -471,6 +471,170 @@ index 3fbf497..a57e52d 100644
  /// Shows Home over the open documents, or leaves it for them: the rule of the options bar's Home button, the Home
  /// rail's Home link and `window.home`. With no document open it reveals Home over the empty workspace; the selected
  /// Home rail link stays on Home.
+diff --git a/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs b/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
+index 24c83c4..9f93502 100644
+--- a/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
++++ b/crates/ui-egui/src/dialogs/camera_raw_detail_ui.rs
+@@ -428,6 +428,17 @@ impl DetailPreview {
+         true
+     }
+ 
++    /// Writes `region` (the previewed area's pixels, from 0) of the undeveloped source into `out`, one texel per `factor`
++    /// pixels each way, as the canvas shows it.
++    pub(crate) fn read_source(&self, region: RasterRect, factor: u32, display: &photocraft_engine::display_color::CanvasDisplay, out: &mut ColorImage) {
++        let document = self.to_document(region);
++        let raster = RasterRect::new(document.x0, document.y0, document.x1, document.y1);
++        let [width, height] = out.size;
++        let texels = PixelRect::new(0, 0, width as i32, height as i32);
++        let image = display_image(texels, display, |band, px| block_averages(&self.source, self.area, raster, factor, band, px));
++        out.pixels = image.pixels;
++    }
++
+     /// Whether every texel of an `size` read of `region` whose block meets the area lies, block and all,
+     /// in one refined part: the texels [`Self::overlay`] writes.
+     fn covers(&self, region: PixelRect, factor: u32, size: [usize; 2]) -> bool {
+diff --git a/crates/ui-egui/src/dialogs/camera_raw_ui.rs b/crates/ui-egui/src/dialogs/camera_raw_ui.rs
+index 1292327..0785b59 100644
+--- a/crates/ui-egui/src/dialogs/camera_raw_ui.rs
++++ b/crates/ui-egui/src/dialogs/camera_raw_ui.rs
+@@ -74,7 +74,11 @@ pub fn on_job_event(app: &mut PhotocraftApp, e: &photocraft_engine::jobs::JobEve
+ }
+ pub use sidecar::sidecar_path;
+ 
+-const PROXY_SIDE: usize = 900;
++/// The long side of the picture that is developed at every slider move. With a GPU a picture up to this size is
++/// developed at its own resolution, and a larger one keeps enough pixels to stay sharp in the window meanwhile.
++const PROXY_SIDE: usize = 2048;
++/// The same without a GPU, where each develop runs on the processor.
++const PROXY_SIDE_CPU: usize = 1280;
+ /// Smallest run of proxy pixels one rayon task takes in the per-pixel passes: below it the
+ /// split costs more than the work.
+ #[cfg(not(target_arch = "wasm32"))]
+@@ -166,6 +170,38 @@ impl RasterSource for AfterRaster {
+     }
+ }
+ 
++/// The before picture: the layer's own pixels wherever the view shows more of them than the proxy has, so Before is as
++/// sharp as the document at any zoom; the proxy elsewhere.
++struct BeforeRaster {
++    picture: Arc<SharedPicture>,
++    detail: Arc<Mutex<DetailPreview>>,
++    display: Arc<photocraft_engine::display_color::CanvasDisplay>,
++    /// The side of the blocks the proxy averaged.
++    block: u32,
++}
++
++impl RasterSource for BeforeRaster {
++    fn size(&self) -> PixelSize {
++        RasterSource::size(&*self.picture)
++    }
++
++    fn revision(&self) -> Revision {
++        RasterSource::revision(&*self.picture)
++    }
++
++    fn damage(&self, since: Revision) -> Option<PixelRect> {
++        RasterSource::damage(&*self.picture, since)
++    }
++
++    fn read(&self, region: PixelRect, factor: u32, out: &mut ColorImage) {
++        if factor >= self.block {
++            RasterSource::read(&*self.picture, region, factor, out);
++        } else {
++            self.detail.lock().unwrap_or_else(std::sync::PoisonError::into_inner).read_source(region, factor, &self.display, out);
++        }
++    }
++}
++
+ /// What [`PcRawSource::new`] is built from.
+ pub(crate) struct SourceInit {
+     pub(crate) proxy: Vec<[f32; 4]>,
+@@ -212,7 +248,7 @@ pub(crate) struct PcRawSource {
+     pub(crate) scope_transform: Arc<craft::cms::Transform>,
+     pub(crate) before_histogram: RgbHistogram,
+     pub(crate) detail: Arc<Mutex<DetailPreview>>,
+-    before: Arc<SharedPicture>,
++    before: BeforeRaster,
+     after: AfterRaster,
+     /// The last develop's result; the jobs fill it before they return.
+     developed: Arc<Mutex<Option<Arc<Developed>>>>,
+@@ -267,6 +303,7 @@ impl PcRawSource {
+         let before = SharedPicture::new(size);
+         before.replace(image(&proxy, proxy_size.0, proxy_size.1, &display), block as u32);
+         let detail = Arc::new(Mutex::new(detail));
++        let before = BeforeRaster { picture: before, detail: detail.clone(), display: display.clone(), block: block as u32 };
+         let picture = SharedPicture::new(size);
+         let after = AfterRaster { picture, detail: detail.clone(), display: display.clone() };
+         PcRawSource {
+@@ -542,7 +579,7 @@ impl RawDevelopSource for PcRawSource {
+     }
+ 
+     fn before(&self) -> &dyn RasterSource {
+-        &*self.before
++        &self.before
+     }
+ 
+     fn develop(&self, request: &RawPreviewRequest) -> Job<PreviewDone, String> {
+diff --git a/crates/ui-egui/src/dialogs/camera_raw_ui/convert.rs b/crates/ui-egui/src/dialogs/camera_raw_ui/convert.rs
+index 54c0b7c..eac1bd7 100644
+--- a/crates/ui-egui/src/dialogs/camera_raw_ui/convert.rs
++++ b/crates/ui-egui/src/dialogs/camera_raw_ui/convert.rs
+@@ -6,7 +6,7 @@ use craft::imaging::ui::raw_develop::{RawDevelopOpen, RawDevelopSource, RawDevel
+ use craft::ui::dialog::HostedWorkspace;
+ 
+ use super::open::{Coverage, RawOpen, Target};
+-use super::{CameraRaw, LayerId, PROXY_SIDE, PcRawSource, PhotocraftApp, RawSession, Rect, SourceInit, hosted_mut, to_framework};
++use super::{CameraRaw, LayerId, PROXY_SIDE, PROXY_SIDE_CPU, PcRawSource, PhotocraftApp, RawSession, Rect, SourceInit, hosted_mut, to_framework};
+ use serde_json::json;
+ 
+ /// Camera Raw Defaults › Sharpen For: output sharpening, folded into the Camera Raw step `rest`
+@@ -109,10 +109,10 @@ pub(super) fn preview_area(canvas: Rect, surf: &photocraft_raster::Surface) -> R
+     Ok((area, w, h))
+ }
+ 
+-/// `area` of `surf` (`w`×`h`) box-averaged down to at most [`PROXY_SIDE`] pixels on its long side:
++/// `area` of `surf` (`w`×`h`) box-averaged down to at most `side` pixels on its long side:
+ /// the proxy, its size, and the side of the blocks averaged.
+-pub(super) fn box_proxy(surf: &photocraft_raster::Surface, area: Rect, w: usize, h: usize) -> (Vec<[f32; 4]>, usize, usize, usize) {
+-    let k = w.max(h).div_ceil(PROXY_SIDE).max(1);
++pub(super) fn box_proxy(surf: &photocraft_raster::Surface, area: Rect, w: usize, h: usize, side: usize) -> (Vec<[f32; 4]>, usize, usize, usize) {
++    let k = w.max(h).div_ceil(side).max(1);
+     let (pw, ph) = (w.div_ceil(k), h.div_ceil(k));
+     let proxy = box_average(surf, area, k);
+     (proxy, pw, ph, k)
+@@ -198,7 +198,9 @@ fn open_session(
+     // The engine derives the same value for the command (`lens_cmds::camera_raw_cmd`).
+     let encoding_gamma = photocraft_engine::lens_cmds::encoding_gamma(&st.doc);
+     let (area, w, h) = preview_area(canvas, &surf)?;
+-    let (proxy, pw, ph, k) = box_proxy(&surf, area, w, h);
++    // Builds the GPU pass the first time any Camera Raw dialog opens.
++    let gpu = crate::camera_raw_gpu::for_app(app);
++    let (proxy, pw, ph, k) = box_proxy(&surf, area, w, h, if gpu.is_some() { PROXY_SIDE } else { PROXY_SIDE_CPU });
+     // Coverage at the centre of each proxy block.
+     let sample = |value: &dyn Fn(i32, i32) -> f32| {
+         (0..ph)
+@@ -216,8 +218,6 @@ fn open_session(
+     let lab_transform = craft::cms::cached(&source, craft::cms::Builtin::LabD50.profile(), Default::default()).map_err(|e| e.to_string())?;
+     let scope_transform = craft::cms::cached(&source, craft::cms::Builtin::Srgb.profile(), Default::default()).map_err(|e| e.to_string())?;
+     let float = surf.format().sample == photocraft_color::SampleType::F32;
+-    // Builds the GPU pass the first time any Camera Raw dialog opens.
+-    let gpu = crate::camera_raw_gpu::for_app(app);
+     let detail = crate::dialogs::camera_raw_detail_ui::DetailPreview::new(
+         surf,
+         area,
+diff --git a/crates/ui-egui/src/dialogs/camera_raw_ui/filmstrip.rs b/crates/ui-egui/src/dialogs/camera_raw_ui/filmstrip.rs
+index 7ccf56e..5ce8d12 100644
+--- a/crates/ui-egui/src/dialogs/camera_raw_ui/filmstrip.rs
++++ b/crates/ui-egui/src/dialogs/camera_raw_ui/filmstrip.rs
+@@ -351,7 +351,7 @@ pub(super) fn default_settings(app: &PhotocraftApp, raw: &RawOpen) -> CameraRaw
+         && let Some(surf) = st.doc.layers.iter().find_map(|l| l.surface())
+         && let Ok((area, w, h)) = super::convert::preview_area(st.doc.bounds(), surf)
+     {
+-        let (proxy, ..) = super::convert::box_proxy(surf, area, w, h);
++        let (proxy, ..) = super::convert::box_proxy(surf, area, w, h, super::PROXY_SIDE_CPU);
+         photocraft_algo::camera_raw::auto_tone(&proxy, &mut p);
+     }
+     p
 diff --git a/crates/ui-egui/src/dialogs/new_doc_ui.rs b/crates/ui-egui/src/dialogs/new_doc_ui.rs
 index ec66502..7ad76c7 100644
 --- a/crates/ui-egui/src/dialogs/new_doc_ui.rs

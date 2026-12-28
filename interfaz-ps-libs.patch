@@ -11,6 +11,2403 @@ index db5f1c8ee3..0e24416e12 100644
              focus: cx.focus_look(),
              ring_min: tokens.size.icon.sm,
              ring_max: tokens.size.control.md,
+diff --git a/crates/imaging/src/ui/raw_develop/camera.rs b/crates/imaging/src/ui/raw_develop/camera.rs
+new file mode 100644
+index 0000000000..41477fe919
+--- /dev/null
++++ b/crates/imaging/src/ui/raw_develop/camera.rs
+@@ -0,0 +1,1180 @@
++//! The arrangement of the RAW Develop window after the reference application's raw filter: a title bar with the file's
++//! name, the picture on a dark ground with a zoom bar under it, the histogram over the Edit column, and a strip of tools
++//! at the end edge. The sizes are the reference's at 100 %.
++
++use std::collections::BTreeSet;
++use std::sync::Arc;
++
++use craft_behavior::{CancelReason, EditEvent, EditEvents, GestureId, IconId, Mixed, NumberCodec};
++use craft_ui::buttons::IconButton;
++use craft_ui::canvas::ViewCommands;
++use craft_ui::contract::{Bind, Entry, Props as _, Scroll, Show as _, ShowContainer as _, Trigger, clicked};
++use craft_ui::dialog::FullWindowView;
++use craft_ui::display::Divider;
++use craft_ui::layout_components::Stack;
++use craft_ui::menu::{Menu, MenuItem};
++use craft_ui::pickers::Select;
++use craft_ui::primitives::{IconSpec, paint_icon};
++use craft_ui::runtime::env::{Env, Label};
++use craft_ui::style::DataColor;
++use craft_ui::text::NumberField;
++use egui::{
++    Align2, Color32, CornerRadius, FontFamily, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui,
++    UiBuilder, WidgetInfo, pos2, vec2,
++};
++
++use super::controls::{CALIBRATION, COLOR, CURVE_REGIONS, EFFECTS, LIGHT, Rows, Slider};
++use super::mixer::{BANDS, MixerTab, WHEELS, band_stops};
++use super::words::RawDevelopWords;
++use super::{Demosaic, sync};
++use crate::raw::{RawDevelopSettings, VignetteStyle};
++use crate::ui::scopes::{ScopeCommand, ScopeFrame, ScopePanel, ScopePanelState, ScopeReadout};
++
++const PANEL: Color32 = Color32::from_rgb(0x32, 0x32, 0x32);
++const LINE: Color32 = Color32::from_rgb(0x13, 0x13, 0x13);
++const BOX: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
++const BOX_EDGE: Color32 = Color32::from_rgb(0x47, 0x47, 0x47);
++const TEXT: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
++const DIM: Color32 = Color32::from_rgb(0x6c, 0x6c, 0x6c);
++const ICON: Color32 = Color32::from_rgb(0xb4, 0xb4, 0xb4);
++
++/// The title bar's height.
++pub(super) const TITLE: f32 = 38.0;
++const TOOLS: f32 = 40.0;
++/// The Edit column with the room of its scroll bar, as wide as the histogram.
++const SIDE: f32 = 269.0;
++const COLUMN: f32 = 254.0;
++const HISTOGRAM: f32 = 147.0;
++const ZOOM_BAR: f32 = 39.0;
++const PAD: f32 = 20.0;
++
++/// What the picture area shows.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(super) enum Compare {
++    /// The developed picture.
++    #[default]
++    Off,
++    /// Before at the start, After at the end.
++    Beside,
++    /// Before over After.
++    Stacked,
++}
++
++/// A slider or histogram drag in progress.
++struct Drag {
++    key: Id,
++    id: GestureId,
++    before: RawDevelopSettings,
++    label: Arc<str>,
++    from: (f32, f32),
++}
++
++/// What the window keeps of its look while it is open.
++pub(super) struct Look {
++    closed: BTreeSet<&'static str>,
++    expanded: BTreeSet<&'static str>,
++    tab: usize,
++    wheel: usize,
++    drag: Option<Drag>,
++    /// The section whose eye is held: the preview leaves its settings out.
++    muted: Option<&'static str>,
++    pub(super) compare: Compare,
++    stacked: bool,
++    pub(super) grid: bool,
++}
++
++impl Default for Look {
++    fn default() -> Self {
++        Look {
++            closed: ["curve", "mixer", "grading", "calibration"].into_iter().collect(),
++            expanded: BTreeSet::new(),
++            tab: 0,
++            wheel: 0,
++            drag: None,
++            muted: None,
++            compare: Compare::Off,
++            stacked: false,
++            grid: false,
++        }
++    }
++}
++
++impl Look {
++    /// Before/After on or off.
++    pub(super) fn toggle_compare(&mut self) {
++        self.compare = match (self.compare, self.stacked) {
++            (Compare::Off, false) => Compare::Beside,
++            (Compare::Off, true) => Compare::Stacked,
++            _ => Compare::Off,
++        };
++    }
++
++    /// The settings the preview develops: `settings` without the section whose eye is held.
++    pub(super) fn developed(&self, settings: &RawDevelopSettings) -> RawDevelopSettings {
++        match self.muted {
++            Some(section) => without(settings, section),
++            None => settings.clone(),
++        }
++    }
++}
++
++/// `settings` with the fields of `section` at their defaults.
++fn without(settings: &RawDevelopSettings, section: &str) -> RawDevelopSettings {
++    let (mut s, d) = (settings.clone(), RawDevelopSettings::default());
++    let tables = |s: &mut RawDevelopSettings, table: &[Slider]| table.iter().for_each(|row| (row.set)(s, (row.get)(&d)));
++    match section {
++        "light" => tables(&mut s, LIGHT),
++        "color" => tables(&mut s, COLOR),
++        "effects" => {
++            tables(&mut s, EFFECTS);
++            s.vignette_amount = d.vignette_amount;
++            s.grain_amount = d.grain_amount;
++        }
++        "curve" => {
++            tables(&mut s, CURVE_REGIONS);
++            s.point_curve = Vec::new();
++            s.point_curve_red = Vec::new();
++            s.point_curve_green = Vec::new();
++            s.point_curve_blue = Vec::new();
++        }
++        "mixer" => (s.hsl_hue, s.hsl_sat, s.hsl_lum) = (d.hsl_hue, d.hsl_sat, d.hsl_lum),
++        "grading" => {
++            (s.grade_shadows, s.grade_midtones) = (d.grade_shadows, d.grade_midtones);
++            (s.grade_highlights, s.grade_global) = (d.grade_highlights, d.grade_global);
++        }
++        "detail" => (s.sharpen_amount, s.noise_luminance, s.noise_color) = (d.sharpen_amount, d.noise_luminance, d.noise_color),
++        "calibration" => {
++            tables(&mut s, CALIBRATION);
++            (s.calibration_hue, s.calibration_sat) = (d.calibration_hue, d.calibration_sat);
++        }
++        _ => {}
++    }
++    s
++}
++
++/// Where the window's parts stand.
++#[derive(Clone, Copy)]
++pub(super) struct Parts {
++    pub(super) picture: Rect,
++    pub(super) zoom: Rect,
++    histogram: Rect,
++    column: Rect,
++    tools: Rect,
++}
++
++impl Parts {
++    pub(super) fn of(room: Rect) -> Self {
++        let tools = Rect::from_min_max(pos2(room.right() - TOOLS, room.top()), room.max);
++        let side = Rect::from_min_max(pos2(tools.left() - SIDE, room.top()), pos2(tools.left(), room.bottom()));
++        let start = Rect::from_min_max(room.min, pos2(side.left(), room.bottom()));
++        let histogram = Rect::from_min_size(side.min, vec2(SIDE, HISTOGRAM));
++        Parts {
++            picture: Rect::from_min_max(start.min, pos2(start.right() - 1.0, start.bottom() - ZOOM_BAR)),
++            zoom: Rect::from_min_max(pos2(start.left(), start.bottom() - ZOOM_BAR), start.max),
++            histogram,
++            column: Rect::from_min_max(pos2(side.left(), histogram.bottom() + 2.0), side.max),
++            tools,
++        }
++    }
++}
++
++fn plain(size: f32) -> FontId {
++    FontId::new(size, FontFamily::Proportional)
++}
++
++fn strong(ui: &Ui, size: f32) -> FontId {
++    let family = FontFamily::Name(craft_ui::fonts::SEMIBOLD.into());
++    let installed = ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family));
++    FontId::new(size, if installed { family } else { FontFamily::Proportional })
++}
++
++fn icon(ui: &Ui, env: &Env, name: &'static str, centre: Pos2, side: f32, color: Color32) {
++    let spec = IconSpec::svg(IconId::new(name)).data_color(DataColor::new(color));
++    paint_icon(ui.painter(), &env.tokens, env.direction, Rect::from_center_size(centre, vec2(side, side)), &spec);
++}
++
++fn press(ui: &Ui, rect: Rect, id: Id, label: &str) -> Response {
++    let response = ui.interact(rect, id, Sense::click());
++    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
++    response
++}
++
++/// A small framed button; `None` when it is not available.
++fn boxed(ui: &Ui, rect: Rect, id: Id, label: &str, on: Option<bool>) -> bool {
++    let painter = ui.painter();
++    let Some(on) = on else {
++        painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, Color32::from_rgb(0x3e, 0x3e, 0x3e)), StrokeKind::Inside);
++        painter.text(rect.center(), Align2::CENTER_CENTER, label, plain(11.0), DIM);
++        let _ = ui.interact(rect, id, Sense::hover()).on_hover_text(MISSING);
++        return false;
++    };
++    let response = press(ui, rect, id, label);
++    let fill = if on {
++        Color32::from_rgb(0x50, 0x50, 0x50)
++    } else if response.hovered() {
++        Color32::from_rgb(0x3d, 0x3d, 0x3d)
++    } else {
++        BOX
++    };
++    painter.rect_filled(rect, CornerRadius::same(2), fill);
++    painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, BOX_EDGE), StrokeKind::Inside);
++    painter.text(rect.center(), Align2::CENTER_CENTER, label, plain(11.0), TEXT);
++    response.clicked()
++}
++
++/// The tooltip of what the reference has and this program does not.
++const MISSING: &str = "Not available yet";
++
++/// What the title bar asked for.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Title {
++    Save,
++    SaveSettings,
++    LoadSettings,
++}
++
++/// The title bar: the name in the middle; save, settings and full size at the end. `images` is whether Save saves
++/// pictures.
++pub(super) fn title_bar(ui: &mut Ui, words: &RawDevelopWords, name: &str, images: bool) -> Option<Title> {
++    let env = Env::of(ui);
++    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITLE - 8.0), Sense::hover());
++    ui.painter().text(bar.center(), Align2::CENTER_CENTER, name, plain(12.5), TEXT);
++    let mut asked = None;
++    let at = |x: f32| pos2(bar.right() - x, bar.center().y);
++    let slot = |x: f32| Rect::from_center_size(at(x), vec2(28.0, 28.0));
++
++    let label = if images { "Save Images…" } else { words.save_settings.as_str() };
++    let save = press(ui, slot(87.0), ui.id().with("raw-save"), label);
++    icon(ui, &env, "import", at(87.0), 18.0, if save.hovered() { Color32::WHITE } else { ICON });
++    if save.on_hover_text(label).clicked() {
++        asked = Some(Title::Save);
++    }
++    let gear = IconButton::new(IconId::new("settings"))
++        .label(words.more_settings.clone())
++        .tooltip(words.more_settings.clone())
++        .id_salt("settings-menu")
++        .show_at(ui, slot(53.0));
++    Menu::new(words.more_settings.clone()).opened_by(&gear, Trigger::Press).show(ui, |ui, _| {
++        sync::menu_rows(ui);
++        Divider::horizontal().show(ui);
++        if clicked(&MenuItem::new(words.load_settings.clone()).show(ui)) {
++            asked = Some(Title::LoadSettings);
++        }
++        if clicked(&MenuItem::new(words.save_settings.clone()).show(ui)) {
++            asked = Some(Title::SaveSettings);
++        }
++    });
++    ui.painter().vline(at(33.0).x, bar.y_range().shrink(4.0), Stroke::new(1.0, LINE));
++    let full = press(ui, slot(12.0), ui.id().with("raw-full"), "Full Size");
++    icon(ui, &env, "maximize_2", at(12.0), 16.0, if full.hovered() { Color32::WHITE } else { ICON });
++    if full.on_hover_text("Full Size").clicked() {
++        let maximized = ui.ctx().input(|input| input.viewport().maximized.unwrap_or(false));
++        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
++    }
++    asked
++}
++
++/// The tool the strip shows picked, and what a click picks.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Pick {
++    Zoom,
++    Hand,
++    Sampler,
++}
++
++/// The strip of tools at the end edge. Returns the tool clicked.
++pub(super) fn tools(ui: &mut Ui, parts: &Parts, look: &mut Look, words: &RawDevelopWords, picked: Pick) -> Option<Pick> {
++    let env = Env::of(ui);
++    let strip = parts.tools;
++    ui.painter().rect_filled(strip, CornerRadius::ZERO, PANEL);
++    ui.painter().vline(strip.left(), strip.y_range(), Stroke::new(1.0, LINE));
++    let x = strip.center().x;
++    let slot = |y: f32| Rect::from_center_size(pos2(x, y), vec2(27.0, 27.0));
++    let painter = ui.painter().clone();
++    let lit = |rect: Rect| {
++        painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x20, 0x20, 0x20));
++        painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, Color32::from_rgb(0x28, 0x28, 0x28)), StrokeKind::Inside);
++    };
++    let top = strip.top() + 19.0;
++    lit(slot(top));
++    icon(ui, &env, "adjustments", pos2(x, top), 18.0, TEXT);
++    let _ = ui.interact(slot(top), ui.id().with("raw-edit"), Sense::hover()).on_hover_text("Edit");
++    for (n, (name, tip)) in
++        [("scan", "Geometry"), ("eraser", "Remove"), ("ellipse_dashed", "Masking"), ("eye", "Red Eye"), ("blend", "Presets")].into_iter().enumerate()
++    {
++        let y = top + 34.5 * (n as f32 + 1.0);
++        icon(ui, &env, name, pos2(x, y), 18.0, Color32::from_rgb(0x5a, 0x5a, 0x5a));
++        let _ = ui.interact(slot(y), ui.id().with(("raw-missing", n)), Sense::hover()).on_hover_text(format!("{tip}: {MISSING}"));
++    }
++    let more = IconButton::new(IconId::new("more")).label(words.more_settings.clone()).id_salt("raw-more").show_at(ui, slot(top + 200.0));
++    Menu::new(words.more_settings.clone()).opened_by(&more, Trigger::Press).show(ui, |ui, _| sync::menu_rows(ui));
++
++    let mut out = None;
++    let foot = strip.bottom() - 22.0;
++    let rows = [
++        (Pick::Zoom, "search", "Zoom Tool (Z)", 110.0),
++        (Pick::Hand, "hand", "Hand Tool (H)", 76.0),
++        (Pick::Sampler, "sampler", "Color Sampler Tool (S)", 35.0),
++    ];
++    for (pick, name, tip, up) in rows {
++        let rect = slot(foot - up);
++        let response = press(ui, rect, ui.id().with(("raw-tool", name)), tip);
++        if pick == picked {
++            lit(rect);
++        }
++        icon(ui, &env, name, rect.center(), 18.0, if pick == picked || response.hovered() { Color32::WHITE } else { ICON });
++        if response.on_hover_text(tip).clicked() {
++            out = Some(pick);
++        }
++    }
++    ui.painter().hline(strip.shrink2(vec2(6.0, 0.0)).x_range(), foot - 55.5, Stroke::new(1.0, LINE));
++    let rect = slot(foot);
++    let grid = press(ui, rect, ui.id().with("raw-grid"), "Grid");
++    if look.grid {
++        lit(rect);
++    }
++    icon(ui, &env, "grid", rect.center(), 18.0, if look.grid || grid.hovered() { Color32::WHITE } else { ICON });
++    if grid.on_hover_text("Grid Overlay").clicked() {
++        look.grid = !look.grid;
++    }
++    out
++}
++
++/// The bar under the picture: Fit and 100 % as tabs, the zoom list, a message, and the Before/After buttons.
++pub(super) fn zoom_bar(ui: &mut Ui, bar: Rect, view: &mut FullWindowView, look: &mut Look, note: Option<&str>) {
++    let env = Env::of(ui);
++    ui.painter().rect_filled(bar, CornerRadius::ZERO, PANEL);
++    ui.painter().hline(bar.x_range(), bar.top() + 0.5, Stroke::new(1.0, LINE));
++    let percent = view.zoom_percent();
++    let fit = view.is_fit();
++    let actual = !fit && (percent - 100.0).abs() < 0.05;
++    let first = if fit { format!("Fit ({percent:.0}%)") } else { "Fit".to_owned() };
++    let second = if fit || actual { "100%".to_owned() } else { format!("{percent:.0}%") };
++    let mut x = bar.left();
++    for (n, (label, width, on)) in [(first, 85.0, fit), (second, 52.0, !fit)].into_iter().enumerate() {
++        let tab = Rect::from_min_max(pos2(x, bar.top() + 1.0), pos2(x + width, bar.bottom()));
++        let response = press(ui, tab, ui.id().with(("raw-zoom", n)), &label);
++        if on || response.hovered() {
++            ui.painter().rect_filled(tab, CornerRadius::ZERO, Color32::from_rgb(0x2a, 0x2a, 0x2a));
++        }
++        ui.painter().text(tab.center(), Align2::CENTER_CENTER, label, plain(12.0), TEXT);
++        if on {
++            ui.painter().rect_filled(Rect::from_min_max(pos2(tab.left(), tab.bottom() - 2.0), tab.max), CornerRadius::ZERO, Color32::WHITE);
++        }
++        if response.clicked() {
++            view.apply(if n == 0 { ViewCommands::FitOnScreen } else { ViewCommands::ActualPixels });
++        }
++        x += width;
++        ui.painter().vline(x, tab.y_range(), Stroke::new(1.0, LINE));
++    }
++    let list = Rect::from_center_size(pos2(x + 11.0, bar.center().y), vec2(20.0, 26.0));
++    let button = IconButton::new(IconId::new("chevron_down")).label("Zoom").id_salt("raw-zoom-list").show_at(ui, list);
++    Menu::new("Zoom").opened_by(&button, Trigger::Press).show(ui, |ui, _| {
++        for percent in [25.0, 33.3, 50.0, 66.7, 100.0, 200.0, 300.0, 400.0, 800.0] {
++            if clicked(&MenuItem::new(Label::from(format!("{percent}%"))).show(ui)) {
++                view.set_device_zoom(percent / 100.0);
++            }
++        }
++    });
++    if let Some(note) = note {
++        ui.painter().text(bar.center(), Align2::CENTER_CENTER, note, plain(11.0), ICON);
++    }
++    let slot = |x: f32| Rect::from_center_size(pos2(bar.right() - x, bar.center().y), vec2(28.0, 28.0));
++    let on = look.compare != Compare::Off;
++    let name = if look.stacked { "split_horizontal" } else { "split_vertical" };
++    let compare = press(ui, slot(31.0), ui.id().with("raw-compare"), "Before/After (Q)");
++    icon(ui, &env, name, slot(31.0).center(), 18.0, if on || compare.hovered() { Color32::WHITE } else { ICON });
++    if compare.on_hover_text("Before/After (Q)").clicked() {
++        look.toggle_compare();
++    }
++    if on {
++        let turn = press(ui, slot(68.0), ui.id().with("raw-turn"), "Turn");
++        let other = if look.stacked { "split_vertical" } else { "split_horizontal" };
++        icon(ui, &env, other, slot(68.0).center(), 18.0, if turn.hovered() { Color32::WHITE } else { DIM });
++        ui.painter().vline(bar.right() - 50.0, bar.y_range().shrink(8.0), Stroke::new(1.0, LINE));
++        if turn.on_hover_text(if look.stacked { "Side by Side" } else { "Top and Bottom" }).clicked() {
++            look.stacked = !look.stacked;
++            look.compare = if look.stacked { Compare::Stacked } else { Compare::Beside };
++        }
++    }
++}
++
++/// The rooms of Before and After in `area`.
++pub(super) fn halves(area: Rect, compare: Compare) -> (Option<Rect>, Rect) {
++    let middle = area.center().round();
++    match compare {
++        Compare::Off => (None, area),
++        Compare::Beside => {
++            (Some(Rect::from_min_max(area.min, pos2(middle.x - 1.0, area.bottom()))), Rect::from_min_max(pos2(middle.x + 1.0, area.top()), area.max))
++        }
++        Compare::Stacked => {
++            (Some(Rect::from_min_max(area.min, pos2(area.right(), middle.y - 1.0))), Rect::from_min_max(pos2(area.left(), middle.y + 1.0), area.max))
++        }
++    }
++}
++
++/// The line between Before and After, and their names.
++pub(super) fn half_names(ui: &Ui, area: Rect, compare: Compare) {
++    let (Some(before), after) = halves(area, compare) else { return };
++    let painter = ui.painter();
++    painter.rect_filled(Rect::from_min_max(before.min, area.max).intersect(gap(before, after)), CornerRadius::ZERO, Color32::BLACK);
++    let size = vec2(71.0, 24.0);
++    let (first, second) = match compare {
++        Compare::Stacked => (before.left_top(), after.left_top()),
++        _ => (pos2(before.right() - size.x, before.top()), after.left_top()),
++    };
++    for (at, name) in [(first, "Before"), (second, "After")] {
++        let tag = Rect::from_min_size(at, size);
++        painter.rect_filled(tag, CornerRadius::ZERO, Color32::from_rgb(0x80, 0x80, 0x80));
++        painter.text(tag.center(), Align2::CENTER_CENTER, name, strong(ui, 12.5), Color32::WHITE);
++    }
++}
++
++/// The room between two halves.
++fn gap(before: Rect, after: Rect) -> Rect {
++    if before.top() == after.top() {
++        Rect::from_min_max(before.right_top(), after.left_bottom())
++    } else {
++        Rect::from_min_max(before.left_bottom(), after.right_top())
++    }
++}
++
++/// A grid of thirds' halves over the picture shown by `view`.
++pub(super) fn grid_lines(painter: &Painter, view: &FullWindowView, clip: Rect) {
++    let (shown, size) = (view.view(), view.size());
++    let picture = Rect::from_two_pos(
++        shown.to_screen(craft_behavior::kurbo::Point::ZERO),
++        shown.to_screen(craft_behavior::kurbo::Point::new(size.width, size.height)),
++    );
++    let cell = (picture.width().max(picture.height()) / 12.0).max(8.0);
++    let painter = painter.with_clip_rect(clip.intersect(picture));
++    let ink = Stroke::new(1.0, Color32::from_white_alpha(70));
++    let mut at = cell;
++    while at < picture.width().max(picture.height()) {
++        painter.vline(picture.left() + at, picture.y_range(), ink);
++        painter.hline(picture.x_range(), picture.top() + at, ink);
++        at += cell;
++    }
++}
++
++/// What the side reports.
++#[derive(Default)]
++pub(super) struct Out {
++    pub(super) edit: EditEvents<RawDevelopSettings>,
++    pub(super) auto: bool,
++    pub(super) demosaic: Option<Demosaic>,
++}
++
++/// One slider: what it edits and how its track looks.
++struct Row<'r> {
++    key: Id,
++    label: &'r str,
++    value: f32,
++    default: f32,
++    range: (f32, f32),
++    step: f32,
++    stops: Vec<Color32>,
++    set: &'r dyn Fn(&mut RawDevelopSettings, f32),
++}
++
++/// The Edit column in one pass.
++struct Column<'c> {
++    ui: &'c mut Ui,
++    env: Env,
++    words: &'c RawDevelopWords,
++    look: &'c mut Look,
++    base: &'c RawDevelopSettings,
++    defaults: RawDevelopSettings,
++    out: Out,
++    left: f32,
++    y: f32,
++}
++
++/// The default track.
++fn greys() -> Vec<Color32> {
++    vec![Color32::from_rgb(0x6b, 0x6b, 0x6b), Color32::from_rgb(0xec, 0xec, 0xec)]
++}
++
++/// The track of the setting `key`.
++fn stops_of(key: &str) -> Vec<Color32> {
++    let rgb = Color32::from_rgb;
++    match key {
++        "temperature" => vec![rgb(0x2c, 0x2c, 0xb4), rgb(0x86, 0x86, 0x86), rgb(0xe6, 0xe0, 0x3c)],
++        "tint" => vec![rgb(0x2e, 0xa8, 0x2e), rgb(0x86, 0x86, 0x86), rgb(0xa4, 0x2e, 0xa4)],
++        "vibrance" | "saturation" => vec![rgb(0x90, 0x8a, 0x96), rgb(0x7e, 0x96, 0x8c), rgb(0xe0, 0xcc, 0x60), rgb(0xd8, 0x40, 0x40)],
++        _ => greys(),
++    }
++}
++
++/// A horizontal ramp of `stops` over `rect`.
++fn ramp(painter: &Painter, rect: Rect, stops: &[Color32]) {
++    let mut mesh = Mesh::default();
++    let last = stops.len().saturating_sub(1).max(1) as f32;
++    for (n, color) in stops.iter().enumerate() {
++        let x = rect.left() + rect.width() * n as f32 / last;
++        mesh.colored_vertex(pos2(x, rect.top()), *color);
++        mesh.colored_vertex(pos2(x, rect.bottom()), *color);
++        if n > 0 {
++            let v = 2 * n as u32;
++            mesh.add_triangle(v - 2, v - 1, v);
++            mesh.add_triangle(v - 1, v, v + 1);
++        }
++    }
++    painter.add(Shape::mesh(mesh));
++}
++
++/// The gesture a drag starts now.
++fn gesture(ui: &Ui) -> GestureId {
++    GestureId::new(ui.ctx().input(|input| input.time).to_bits())
++}
++
++/// One pass of a drag of `response` over a setting: `value` is what the pointer asks for while it is held.
++fn drag(
++    ui: &Ui,
++    look: &mut Look,
++    out: &mut EditEvents<RawDevelopSettings>,
++    base: &RawDevelopSettings,
++    (key, response, label): (Id, &Response, &str),
++    now: f32,
++    value: impl Fn(&Drag, Pos2) -> f32,
++    set: &dyn Fn(&mut RawDevelopSettings, f32),
++) {
++    // The invisible run that only measures sees no pointer: it ends no drag.
++    if ui.is_sizing_pass() {
++        return;
++    }
++    let mine = look.drag.as_ref().is_some_and(|drag| drag.key == key);
++    if response.is_pointer_button_down_on()
++        && let Some(at) = response.interact_pointer_pos()
++    {
++        if !mine {
++            if look.drag.is_some() {
++                return;
++            }
++            let begun = Drag { key, id: gesture(ui), before: base.clone(), label: Arc::from(label), from: (at.x, now) };
++            out.push(EditEvent::begin(begun.id, Mixed::Same(base.clone()), begun.label.clone(), None));
++            look.drag = Some(begun);
++        }
++        if let Some(drag) = &look.drag {
++            let next = value(drag, at);
++            if next != now {
++                let mut settings = base.clone();
++                set(&mut settings, next);
++                out.push(EditEvent::update(drag.id, settings));
++            }
++        }
++        ui.ctx().request_repaint();
++    } else if mine && let Some(drag) = look.drag.take() {
++        if drag.before == *base {
++            out.push(EditEvent::cancel(drag.id, CancelReason::Removed, Some(Mixed::Same(drag.before))));
++        } else {
++            out.push(EditEvent::commit(drag.id, Mixed::Same(drag.before), base.clone()));
++        }
++        ui.ctx().request_repaint();
++    }
++}
++
++impl Column<'_> {
++    fn set_now(&mut self, label: &str, change: impl FnOnce(&mut RawDevelopSettings)) {
++        let mut next = self.base.clone();
++        change(&mut next);
++        if next != *self.base {
++            self.out.edit.push(EditEvent::set(Mixed::Same(self.base.clone()), next, Arc::from(label), None));
++            self.ui.ctx().request_repaint();
++        }
++    }
++
++    fn line(&mut self) {
++        let line = Rect::from_min_size(pos2(self.left, self.y), vec2(COLUMN, 2.0));
++        self.ui.painter().rect_filled(line, CornerRadius::ZERO, LINE);
++        self.y += 2.0;
++    }
++
++    fn text(&self, x: f32, y: f32, text: &str) {
++        self.ui.painter().text(pos2(self.left + x, y), Align2::LEFT_CENTER, text, plain(11.5), TEXT);
++    }
++
++    /// A section's heading; returns whether it is open.
++    fn heading(&mut self, key: &'static str, label: &str) -> bool {
++        self.line();
++        let bar = Rect::from_min_size(pos2(self.left, self.y), vec2(COLUMN, 38.0));
++        let eye = Rect::from_center_size(pos2(self.left + 236.0, bar.center().y), vec2(24.0, 24.0));
++        let id = self.ui.id().with(("raw-section", key));
++        let response = press(self.ui, Rect::from_min_max(bar.min, pos2(eye.left(), bar.bottom())), id, label);
++        if response.clicked() && !self.look.closed.remove(key) {
++            self.look.closed.insert(key);
++        }
++        let open = !self.look.closed.contains(key);
++        let c = pos2(self.left + 25.0, bar.center().y);
++        let mark = if open {
++            vec![c + vec2(-4.5, -2.0), c + vec2(0.0, 2.5), c + vec2(4.5, -2.0)]
++        } else {
++            vec![c + vec2(-2.0, -4.5), c + vec2(2.5, 0.0), c + vec2(-2.0, 4.5)]
++        };
++        self.ui.painter().line(mark, Stroke::new(2.0, Color32::from_rgb(0xc8, 0xc8, 0xc8)));
++        self.ui.painter().text(pos2(self.left + 41.0, bar.center().y), Align2::LEFT_CENTER, label, strong(self.ui, 12.5), TEXT);
++        // The eye is bright where the section changes the picture; held, it shows the picture without the section.
++        let active = without(self.base, key) != *self.base;
++        let held = press(self.ui, eye, id.with("eye"), "Hide the section's changes");
++        icon(self.ui, &self.env, "eye", eye.center(), 15.0, if active { TEXT } else { DIM });
++        let down = active && held.is_pointer_button_down_on();
++        if !self.ui.is_sizing_pass() && down != (self.look.muted == Some(key)) {
++            self.look.muted = down.then_some(key);
++            self.ui.ctx().request_repaint();
++        }
++        let _ = held.on_hover_text("Hold to preview without these changes");
++        self.y = bar.bottom();
++        open
++    }
++
++    /// A section of the reference that this program does not have.
++    fn missing(&mut self, label: &str) {
++        self.line();
++        let bar = Rect::from_min_size(pos2(self.left, self.y), vec2(COLUMN, 38.0));
++        let c = pos2(self.left + 25.0, bar.center().y);
++        self.ui.painter().line(vec![c + vec2(-2.0, -4.5), c + vec2(2.5, 0.0), c + vec2(-2.0, 4.5)], Stroke::new(2.0, DIM));
++        self.ui.painter().text(pos2(self.left + 41.0, bar.center().y), Align2::LEFT_CENTER, label, strong(self.ui, 12.5), DIM);
++        let _ = self.ui.interact(bar, self.ui.id().with(("raw-section", label)), Sense::hover()).on_hover_text(MISSING);
++        self.y = bar.bottom();
++    }
++
++    /// One slider row; with `more`, a mark at its end that shows its further rows, and whether they show.
++    fn row(&mut self, row: &Row<'_>, more: Option<&'static str>) -> bool {
++        let centre = self.y + 10.0;
++        self.text(PAD, centre, row.label);
++        let end = if more.is_some() { 216.0 } else { COLUMN - 19.0 };
++        let field = Rect::from_min_max(pos2(self.left + end - 42.0, centre - 9.0), pos2(self.left + end, centre + 9.0));
++        let decimals = if row.step >= 1.0 {
++            0
++        } else if row.step >= 0.1 {
++            1
++        } else {
++            2
++        };
++        let shown = NumberField::new(Label::from(row.label.to_owned()), Bind::given(Some(f64::from(row.value))))
++            .id_salt(row.key)
++            .range(f64::from(row.range.0)..=f64::from(row.range.1))
++            .codec(NumberCodec::new(self.env.units().reader(None), decimals))
++            .step(f64::from(row.step))
++            .show_at(self.ui, field);
++        let base = self.base;
++        self.out.edit.extend(shown.edit.events.filter_map(|value: Option<f64>| {
++            value.map(|value| {
++                let mut settings = base.clone();
++                (row.set)(&mut settings, value as f32);
++                settings
++            })
++        }));
++        let mut open = false;
++        if let Some(key) = more {
++            open = self.look.expanded.contains(key);
++            let c = pos2(self.left + 231.0, centre);
++            let mark = if open {
++                vec![c + vec2(-5.0, -3.0), c + vec2(5.0, -3.0), c + vec2(0.0, 4.0)]
++            } else {
++                vec![c + vec2(4.0, -5.5), c + vec2(4.0, 5.5), c + vec2(-6.0, 0.0)]
++            };
++            self.ui.painter().add(Shape::convex_polygon(mark, Color32::from_rgb(0xd0, 0xd0, 0xd0), Stroke::NONE));
++            if press(self.ui, Rect::from_center_size(c, vec2(18.0, 18.0)), row.key.with("more"), "More").clicked() {
++                if open {
++                    self.look.expanded.remove(key);
++                } else {
++                    self.look.expanded.insert(key);
++                }
++            }
++        }
++        self.track(row, centre + 13.5);
++        self.y += if more.is_some() { 34.0 } else { 30.0 };
++        open
++    }
++
++    /// The track of `row`, centred at `y`.
++    fn track(&mut self, row: &Row<'_>, y: f32) {
++        let track = Rect::from_min_max(pos2(self.left + PAD, y - 1.5), pos2(self.left + COLUMN - 19.0, y + 1.5));
++        let (min, max) = row.range;
++        ramp(self.ui.painter(), track, &row.stops);
++        let x = (track.left() + track.width() * ((row.value - min) / (max - min)).clamp(0.0, 1.0)).round();
++        let at = |dx: f32, dy: f32| pos2(x + dx, y + dy);
++        let knob = vec![at(0.0, -4.5), at(5.0, 0.5), at(5.0, 5.5), at(-5.0, 5.5), at(-5.0, 0.5)];
++        self.ui.painter().add(Shape::convex_polygon(knob, Color32::from_rgb(0xd9, 0xd9, 0xd9), Stroke::new(1.0, PANEL)));
++
++        let key = row.key.with("track");
++        let response = self.ui.interact(track.expand2(vec2(6.0, 6.5)), key, Sense::click_and_drag());
++        response.widget_info(|| WidgetInfo::labeled(Role::Slider, true, row.label));
++        let asked = |_: &Drag, at: Pos2| {
++            let raw = min + (max - min) * ((at.x - track.left()) / track.width()).clamp(0.0, 1.0);
++            ((raw / row.step).round() * row.step).clamp(min, max)
++        };
++        drag(self.ui, self.look, &mut self.out.edit, self.base, (key, &response, row.label), row.value, asked, row.set);
++        if response.double_clicked() {
++            let default = row.default;
++            self.set_now(row.label, |settings| (row.set)(settings, default));
++        }
++    }
++
++    /// The row of one entry of a table.
++    fn entry(&mut self, entry: &Slider, more: Option<&'static str>) -> bool {
++        let words = self.words;
++        let set = entry.set;
++        let row = Row {
++            key: self.ui.id().with(("raw-row", entry.key)),
++            label: (entry.word)(words).as_str(),
++            value: (entry.get)(self.base),
++            default: (entry.get)(&self.defaults),
++            range: (entry.min as f32, entry.max as f32),
++            step: entry.step as f32,
++            stops: stops_of(entry.key),
++            set: &set,
++        };
++        self.row(&row, more)
++    }
++
++    /// The entries of `table` named `keys`.
++    fn entries(&mut self, table: &[Slider], keys: &[&str]) {
++        for entry in table.iter().filter(|entry| keys.contains(&entry.key)) {
++            self.entry(entry, None);
++        }
++    }
++
++    /// The entry named `key` with its further entries `under` it.
++    fn group(&mut self, table: &[Slider], key: &'static str, under: &[&str]) -> bool {
++        let Some(entry) = table.iter().find(|entry| entry.key == key) else { return false };
++        let open = self.entry(entry, Some(key));
++        if open {
++            self.entries(table, under);
++        }
++        open
++    }
++
++    /// A row of tabs; returns the one picked.
++    fn tabs(&mut self, id: &'static str, labels: &[&str], now: usize) -> usize {
++        let width = (COLUMN - 2.0 * PAD) / labels.len() as f32;
++        let mut picked = now;
++        for (n, label) in labels.iter().enumerate() {
++            let rect = Rect::from_min_size(pos2(self.left + PAD + width * n as f32, self.y), vec2(width - 3.0, 21.0));
++            if boxed(self.ui, rect, self.ui.id().with((id, n)), label, Some(n == now)) {
++                picked = n;
++            }
++        }
++        self.y += 32.0;
++        picked
++    }
++
++    /// Runs `body`, which lays itself out, in the column's width.
++    fn inset(&mut self, id: &'static str, body: impl FnOnce(&mut Ui, &mut Rows<'_>)) {
++        let room = Rect::from_min_size(pos2(self.left + PAD, self.y), vec2(COLUMN - 2.0 * PAD, 2000.0));
++        let mut rows = Rows::new(self.base, &self.defaults);
++        let shown = self.ui.scope_builder(UiBuilder::new().id_salt(id).max_rect(room), |ui| body(ui, &mut rows));
++        self.out.edit.extend(rows.into_edits());
++        self.y += shown.response.rect.height().min(600.0) + 10.0;
++    }
++
++    fn header(&mut self) {
++        let words = self.words;
++        let centre = self.y + 19.0;
++        self.ui.painter().text(pos2(self.left + 19.0, centre), Align2::LEFT_CENTER, "Edit", strong(self.ui, 13.5), TEXT);
++        let slot = |x: f32, w: f32| Rect::from_min_size(pos2(self.left + x, centre - 10.5), vec2(w, 21.0));
++        let id = self.ui.id();
++        let (auto, bw, hdr) = (slot(130.0, 38.0), slot(171.0, 32.0), slot(210.0, 30.0));
++        if boxed(self.ui, auto, id.with("raw-auto"), words.auto.as_str(), Some(false)) {
++            self.out.auto = true;
++        }
++        let grey = self.base.saturation <= -100.0;
++        if boxed(self.ui, bw, id.with("raw-bw"), "B&W", Some(grey)) {
++            self.set_now("B&W", |settings| settings.saturation = if grey { 0.0 } else { -100.0 });
++        }
++        self.ui.painter().vline(self.left + 206.5, hdr.y_range(), Stroke::new(1.0, LINE));
++        boxed(self.ui, hdr, id.with("raw-hdr"), "HDR", None);
++        self.y += 38.0;
++        self.line();
++        let centre = self.y + 19.0;
++        self.text(19.0, centre, "Profile");
++        let entries = [Entry::new(false, Label::from("Color")), Entry::new(true, Label::from("Monochrome"))];
++        let rect = Rect::from_min_size(pos2(self.left + 67.0, centre - 10.5), vec2(135.0, 21.0));
++        let picked = Select::new("Profile", Bind::given(grey), &entries).id_salt("raw-profile").show_at(self.ui, rect).events.value().copied();
++        if let Some(mono) = picked {
++            self.set_now("Profile", |settings| settings.saturation = if mono { -100.0 } else { 0.0 });
++        }
++        icon(self.ui, &self.env, "layout_grid", pos2(self.left + 227.0, centre), 16.0, DIM);
++        self.y += 38.0;
++    }
++
++    fn white_balance(&mut self) {
++        let centre = self.y + 10.0;
++        self.text(PAD, centre, "White balance");
++        let shot = self.base.temperature == self.defaults.temperature && self.base.tint == self.defaults.tint;
++        let entries = [Entry::new(true, Label::from("As Shot")), Entry::new(false, Label::from("Custom"))];
++        let rect = Rect::from_min_size(pos2(self.left + 101.0, centre - 10.5), vec2(103.0, 21.0));
++        let picked = Select::new("White balance", Bind::given(shot), &entries).id_salt("raw-wb").show_at(self.ui, rect).events.value().copied();
++        if picked == Some(true) {
++            let (temperature, tint) = (self.defaults.temperature, self.defaults.tint);
++            self.set_now("White balance", |settings| (settings.temperature, settings.tint) = (temperature, tint));
++        }
++        icon(self.ui, &self.env, "eyedropper", pos2(self.left + 224.0, centre), 17.0, DIM);
++        self.y += 31.0;
++    }
++
++    fn vignette(&mut self) {
++        use super::controls::VIGNETTE;
++        let words = self.words;
++        let under = ["vignette_midpoint", "vignette_roundness", "vignette_feather", "vignette_highlights"];
++        if self.group(VIGNETTE, "vignette_amount", &under) {
++            let entries = [
++                Entry::new(VignetteStyle::HighlightPriority, words.highlight_priority.clone()),
++                Entry::new(VignetteStyle::ColorPriority, words.color_priority.clone()),
++                Entry::new(VignetteStyle::PaintOverlay, words.paint_overlay.clone()),
++            ];
++            let centre = self.y + 10.0;
++            self.text(PAD, centre, words.vignette_style.as_str());
++            let rect = Rect::from_min_size(pos2(self.left + 84.0, centre - 10.5), vec2(COLUMN - 103.0, 21.0));
++            let picked = Select::new(words.vignette_style.clone(), Bind::given(self.base.vignette_style), &entries)
++                .id_salt("raw-vignette")
++                .show_at(self.ui, rect)
++                .events
++                .value()
++                .copied();
++            if let Some(style) = picked {
++                self.set_now(words.vignette_style.as_str(), |settings| settings.vignette_style = style);
++            }
++            self.y += 34.0;
++        }
++    }
++
++    fn mixer(&mut self) {
++        let words = self.words;
++        let labels = [words.mixer_hue.as_str(), words.mixer_saturation.as_str(), words.mixer_luminance.as_str()];
++        self.look.tab = self.tabs("raw-mixer", &labels, self.look.tab);
++        let tab = [MixerTab::Hue, MixerTab::Saturation, MixerTab::Luminance][self.look.tab.min(2)];
++        let (get, set) = tab.accessors();
++        for (k, (word, hue)) in BANDS.iter().enumerate() {
++            let set = move |settings: &mut RawDevelopSettings, value: f32| set(settings, k, value);
++            let row = Row {
++                key: self.ui.id().with(("raw-band", self.look.tab, k)),
++                label: word(words).as_str(),
++                value: get(self.base, k),
++                default: get(&self.defaults, k),
++                range: (-100.0, 100.0),
++                step: 1.0,
++                stops: band_stops(tab, *hue).into_iter().map(|color| color.0).collect(),
++                set: &set,
++            };
++            self.row(&row, None);
++        }
++    }
++
++    fn grading(&mut self) {
++        use super::controls::GRADING_TAIL;
++        let words = self.words;
++        let labels: Vec<&str> = WHEELS.iter().map(|wheel| (wheel.word)(words).as_str()).collect();
++        self.look.wheel = self.tabs("raw-wheel", &labels, self.look.wheel).min(WHEELS.len() - 1);
++        let wheel = WHEELS[self.look.wheel];
++        let (now, was) = (*(wheel.get)(self.base), *(wheel.get)(&self.defaults));
++        self.disc(wheel.get_mut, (now.hue, now.sat));
++        type Part = (fn(&mut crate::raw::GradeWheel, f32), f32, f32, (f32, f32));
++        let parts: [(&str, Part); 3] = [
++            (words.mixer_hue.as_str(), (|w, v| w.hue = v, now.hue, was.hue, (0.0, 360.0))),
++            (words.mixer_saturation.as_str(), (|w, v| w.sat = v, now.sat, was.sat, (0.0, 100.0))),
++            (words.mixer_luminance.as_str(), (|w, v| w.lum = v, now.lum, was.lum, (-100.0, 100.0))),
++        ];
++        for (n, (label, (write, value, default, range))) in parts.into_iter().enumerate() {
++            let set = move |settings: &mut RawDevelopSettings, value: f32| write((wheel.get_mut)(settings), value);
++            let stops =
++                if n == 0 { (0..=6).map(|k| Color32::from(egui::ecolor::Hsva::new(k as f32 / 6.0, 0.75, 0.9, 1.0))).collect() } else { greys() };
++            let key = self.ui.id().with(("raw-grade", self.look.wheel, n));
++            self.row(&Row { key, label, value, default, range, step: 1.0, stops, set: &set }, None);
++        }
++        for entry in GRADING_TAIL {
++            self.entry(entry, None);
++        }
++    }
++
++    /// The colour disc of a grading wheel: the angle is the hue, the distance the saturation.
++    fn disc(&mut self, wheel: fn(&mut RawDevelopSettings) -> &mut crate::raw::GradeWheel, (hue, sat): (f32, f32)) {
++        const RADIUS: f32 = 66.0;
++        const SIDES: u32 = 72;
++        let centre = pos2(self.left + COLUMN / 2.0, self.y + RADIUS + 4.0);
++        let at = |degrees: f32, reach: f32| centre + vec2(degrees.to_radians().cos(), -degrees.to_radians().sin()) * RADIUS * reach;
++        let mut mesh = Mesh::default();
++        mesh.colored_vertex(centre, Color32::from_rgb(0x8c, 0x8c, 0x8c));
++        for n in 0..=SIDES {
++            let turn = n as f32 / SIDES as f32;
++            mesh.colored_vertex(at(turn * 360.0, 1.0), Color32::from(egui::ecolor::Hsva::new(turn, 0.8, 0.85, 1.0)));
++            if n > 0 {
++                mesh.add_triangle(0, n, n + 1);
++            }
++        }
++        let painter = self.ui.painter().clone();
++        painter.add(Shape::mesh(mesh));
++        painter.circle_stroke(centre, RADIUS, Stroke::new(1.5, PANEL));
++        let mark = at(hue, (sat / 100.0).clamp(0.0, 1.0));
++        painter.circle(mark, 5.0, Color32::TRANSPARENT, Stroke::new(3.0, Color32::from_black_alpha(140)));
++        painter.circle_stroke(mark, 5.0, Stroke::new(1.5, Color32::WHITE));
++
++        let key = self.ui.id().with(("raw-disc", self.look.wheel));
++        let rect = Rect::from_center_size(centre, vec2(2.0 * RADIUS, 2.0 * RADIUS));
++        let response = self.ui.interact(rect, key, Sense::click_and_drag());
++        // Hue and saturation move together: one number carries both, whole degrees and the saturation as the fraction.
++        let packed = |hue: f32, sat: f32| hue.round() * 1000.0 + sat.round();
++        let asked = |_: &Drag, p: Pos2| {
++            let d = p - centre;
++            packed((-d.y).atan2(d.x).to_degrees().rem_euclid(360.0).min(359.0), (d.length() / RADIUS * 100.0).min(100.0))
++        };
++        let set = move |settings: &mut RawDevelopSettings, value: f32| {
++            let part = wheel(settings);
++            part.hue = (value / 1000.0).floor();
++            part.sat = value - part.hue * 1000.0;
++        };
++        drag(self.ui, self.look, &mut self.out.edit, self.base, (key, &response, "Color Grading"), packed(hue, sat), asked, &set);
++        if response.double_clicked() {
++            self.set_now("Color Grading", |settings| {
++                let part = wheel(settings);
++                (part.hue, part.sat) = (0.0, 0.0);
++            });
++        }
++        self.y += 2.0 * RADIUS + 16.0;
++    }
++
++    fn calibration(&mut self) {
++        let words = self.words;
++        for entry in CALIBRATION {
++            self.entry(entry, None);
++        }
++        for (i, primary) in [&words.primary_red, &words.primary_green, &words.primary_blue].into_iter().enumerate() {
++            let fill = [("primary", primary.as_str())];
++            let (hue, sat) = (words.calibration_hue.fill(&fill), words.calibration_sat.fill(&fill));
++            let set_hue = move |settings: &mut RawDevelopSettings, value: f32| settings.calibration_hue[i] = value;
++            let set_sat = move |settings: &mut RawDevelopSettings, value: f32| settings.calibration_sat[i] = value;
++            let rows: [(&str, f32, f32, &dyn Fn(&mut RawDevelopSettings, f32)); 2] = [
++                (hue.as_str(), self.base.calibration_hue[i], self.defaults.calibration_hue[i], &set_hue),
++                (sat.as_str(), self.base.calibration_sat[i], self.defaults.calibration_sat[i], &set_sat),
++            ];
++            for (n, (label, value, default, set)) in rows.into_iter().enumerate() {
++                let key = self.ui.id().with(("raw-calibration", i, n));
++                self.row(&Row { key, label, value, default, range: (-100.0, 100.0), step: 1.0, stops: greys(), set }, None);
++            }
++        }
++    }
++
++    fn sections(&mut self, demosaic: Option<Demosaic>) {
++        use super::controls::{DETAIL, GRAIN};
++        let words = self.words;
++        self.header();
++        if self.heading("light", words.section_light.as_str()) {
++            self.entries(LIGHT, &["exposure", "contrast", "highlights", "shadows", "whites", "blacks"]);
++            self.y += 21.0;
++        }
++        if self.heading("color", words.section_color.as_str()) {
++            self.white_balance();
++            self.entries(COLOR, &["temperature", "tint", "vibrance", "saturation"]);
++            self.y += 11.0;
++        }
++        if self.heading("effects", words.section_effects.as_str()) {
++            self.entries(EFFECTS, &["texture", "clarity", "dehaze"]);
++            self.vignette();
++            self.group(GRAIN, "grain_amount", &["grain_size", "grain_roughness"]);
++            self.y += 8.0;
++        }
++        if self.heading("curve", words.section_curve.as_str()) {
++            self.inset("raw-curve", |ui, rows| rows.curve(ui, &words.section_curve));
++            self.entries(CURVE_REGIONS, &["curve_highlights", "curve_lights", "curve_darks", "curve_shadows"]);
++            self.y += 11.0;
++        }
++        if self.heading("mixer", words.section_color_mixer.as_str()) {
++            self.mixer();
++            self.y += 11.0;
++        }
++        if self.heading("grading", words.section_color_grading.as_str()) {
++            self.grading();
++            self.y += 11.0;
++        }
++        if self.heading("detail", words.section_detail.as_str()) {
++            if let Some(current) = demosaic {
++                let mut picked = None;
++                self.inset("raw-demosaic", |ui, rows| {
++                    rows.demosaic(ui, words, current);
++                    picked = rows.picked_demosaic();
++                });
++                self.out.demosaic = picked;
++            }
++            self.group(DETAIL, "sharpen_amount", &["sharpen_radius", "sharpen_detail", "sharpen_masking"]);
++            self.group(DETAIL, "noise_luminance", &["noise_luminance_detail"]);
++            self.group(DETAIL, "noise_color", &["noise_color_detail"]);
++            let hint = "For a more accurate preview, zoom the\npreview size to 100% or larger when adjusting\nthe controls in this panel.";
++            let at = pos2(self.left + PAD, self.y + 2.0);
++            self.ui.painter().text(at, Align2::LEFT_TOP, hint, plain(9.5), Color32::from_rgb(0xc8, 0xc8, 0xc8));
++            self.y += 48.0;
++        }
++        self.missing("Optics");
++        self.missing("Lens Blur");
++        if self.heading("calibration", words.section_calibration.as_str()) {
++            self.calibration();
++            self.y += 11.0;
++        }
++        self.line();
++    }
++}
++
++/// The histogram over the column: the channels' counts, the clipping warnings, the colour under the pointer. A drag
++/// across it moves the tone under the pointer.
++pub(super) fn histogram(
++    ui: &mut Ui,
++    parts: &Parts,
++    look: &mut Look,
++    state: Option<&mut ScopePanelState>,
++    frame: Option<&ScopeFrame<'_>>,
++    base: &RawDevelopSettings,
++) -> EditEvents<RawDevelopSettings> {
++    let mut out = EditEvents::new();
++    let area = parts.histogram;
++    let painter = ui.painter().clone();
++    painter.rect_filled(area, CornerRadius::ZERO, PANEL);
++    painter.vline(area.left(), area.y_range(), Stroke::new(1.0, LINE));
++    let plot = Rect::from_min_max(pos2(area.left(), area.top() + 4.0), pos2(area.right(), area.top() + 120.0));
++    let Some(frame) = frame else { return out };
++    let bins = |key: &str| frame.histogram.channels.iter().find(|channel| channel.key == key).map(|channel| channel.bins);
++    if let (Some(red), Some(green), Some(blue)) = (bins("red"), bins("green"), bins("blue")) {
++        paint_counts(&painter, plot, [red, green, blue]);
++    }
++
++    let id = ui.id().with("raw-histogram");
++    let response = ui.interact(plot.shrink2(vec2(18.0, 0.0)), id, Sense::click_and_drag());
++    let zones = ["blacks", "shadows", "exposure", "highlights", "whites"];
++    let zone_at = |x: f32| match (x - plot.left()) / plot.width() {
++        t if t < 0.12 => 0,
++        t if t < 0.32 => 1,
++        t if t < 0.68 => 2,
++        t if t < 0.88 => 3,
++        _ => 4,
++    };
++    let from = look.drag.as_ref().filter(|drag| drag.key == id).map(|drag| drag.from.0);
++    let pointer = from.or_else(|| response.interact_pointer_pos().or(response.hover_pos()).map(|at| at.x));
++    if let Some(zone) = pointer.map(zone_at)
++        && let Some(entry) = LIGHT.iter().find(|entry| entry.key == zones[zone])
++    {
++        let edges = [0.0, 0.12, 0.32, 0.68, 0.88, 1.0].map(|t: f32| plot.left() + plot.width() * t);
++        painter.rect_filled(Rect::from_x_y_ranges(edges[zone]..=edges[zone + 1], plot.y_range()), CornerRadius::ZERO, Color32::from_white_alpha(9));
++        let (min, max, step) = (entry.min as f32, entry.max as f32, entry.step as f32);
++        let asked = |drag: &Drag, at: Pos2| {
++            let raw = drag.from.1 + (at.x - drag.from.0) / plot.width() * (max - min);
++            ((raw / step).round() * step).clamp(min, max)
++        };
++        drag(ui, look, &mut out, base, (id, &response, entry.key), (entry.get)(base), asked, &entry.set);
++    }
++
++    if let Some(ScopeReadout::Rgb([r, g, b])) = frame.readout {
++        let level = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
++        let pill = Rect::from_center_size(pos2(plot.center().x, plot.top() + 18.0), vec2(130.0, 19.0));
++        painter.rect_filled(pill, CornerRadius::same(9), Color32::from_rgb(0x28, 0x28, 0x28));
++        let text = format!("R: {}    G: {}    B: {}", level(r), level(g), level(b));
++        painter.text(pill.center(), Align2::CENTER_CENTER, text, plain(11.0), TEXT);
++    }
++
++    if let (Some(state), Some(clipping)) = (state, frame.clipping) {
++        let marks = [
++            (area.left() + 9.0, clipping.shadows, state.settings.shadow_warning, ScopeCommand::ShadowWarning, "Shadow Clipping Warning (U)"),
++            (
++                area.right() - 9.0,
++                clipping.highlights,
++                state.settings.highlight_warning,
++                ScopeCommand::HighlightWarning,
++                "Highlight Clipping Warning (O)",
++            ),
++        ];
++        for (n, (x, clipped, on, command, tip)) in marks.into_iter().enumerate() {
++            let tag = Rect::from_center_size(pos2(x, area.top() + 9.0), vec2(17.0, 15.0));
++            painter.rect_filled(tag, CornerRadius::ZERO, if on { Color32::from_rgb(0x70, 0x70, 0x70) } else { Color32::from_rgb(0x29, 0x29, 0x29) });
++            let lit = |bit: u8| if clipped.bits() & bit != 0 { 0xff } else { 0x00 };
++            let c = tag.center();
++            let house = [vec2(0.0, -5.0), vec2(6.0, 1.0), vec2(6.0, 4.0), vec2(-6.0, 4.0), vec2(-6.0, 1.0)].map(|d| c + d);
++            painter.add(Shape::convex_polygon(house.to_vec(), Color32::from_rgb(lit(1), lit(2), lit(4)), Stroke::NONE));
++            if press(ui, tag, ui.id().with(("raw-clip", n)), tip).on_hover_text(tip).clicked() {
++                ScopePanel::run_command(state, command);
++                ui.ctx().request_repaint();
++            }
++        }
++    }
++    out
++}
++
++/// The three channels' counts: a grey body where all three reach, a tint above it, and a line for each channel.
++fn paint_counts(painter: &Painter, plot: Rect, channels: [&[u32]; 3]) {
++    let levels = channels.iter().map(|bins| bins.len()).min().unwrap_or(0);
++    if levels < 2 {
++        return;
++    }
++    // A few tall levels (a flat background) run out of the top, as in the reference, so the rest stays readable.
++    let mut counts: Vec<u32> = channels.iter().flat_map(|bins| bins.iter().copied()).filter(|count| *count > 0).collect();
++    counts.sort_unstable();
++    let top = counts.get(counts.len().saturating_sub(1 + counts.len() / 25)).copied().unwrap_or(1).max(1) as f32 * 1.15;
++    let columns = plot.width().round().max(2.0) as usize;
++    let height = |bins: &[u32], column: usize| {
++        let at = column as f32 / (columns - 1) as f32 * (levels - 1) as f32;
++        let (low, part) = (at.floor() as usize, at.fract());
++        let count = bins[low] as f32 * (1.0 - part) + bins[(low + 1).min(levels - 1)] as f32 * part;
++        (count / top).min(1.0) * (plot.height() - 1.0)
++    };
++    let lines = [Color32::from_rgb(0xe8, 0x54, 0x4c), Color32::from_rgb(0x4c, 0xc0, 0x78), Color32::from_rgb(0x36, 0x7c, 0xd0)];
++    let fill = |reach: &dyn Fn(usize) -> f32, high: Color32, low: Color32| {
++        let mut mesh = Mesh::default();
++        for column in 0..columns {
++            let x = plot.left() + column as f32 + 0.5;
++            mesh.colored_vertex(pos2(x, plot.bottom() - reach(column)), high);
++            mesh.colored_vertex(pos2(x, plot.bottom()), low);
++            if column > 0 {
++                let v = 2 * column as u32;
++                mesh.add_triangle(v - 2, v - 1, v);
++                mesh.add_triangle(v - 1, v, v + 1);
++            }
++        }
++        painter.add(Shape::mesh(mesh));
++    };
++    for (bins, line) in channels.iter().zip(lines) {
++        let tint = line.gamma_multiply(0.16);
++        fill(&|column| height(bins, column), tint, tint);
++    }
++    let common = |column: usize| channels.iter().map(|bins| height(bins, column)).fold(f32::INFINITY, f32::min);
++    fill(&common, Color32::from_rgb(0x74, 0x6c, 0x6a), Color32::from_rgb(0x4c, 0x49, 0x49));
++    for (bins, line) in channels.iter().zip(lines) {
++        let points = (0..columns).map(|column| pos2(plot.left() + column as f32 + 0.5, plot.bottom() - height(bins, column))).collect();
++        painter.line(points, Stroke::new(1.0, line));
++    }
++}
++
++/// The Edit column under the histogram.
++pub(super) fn column(
++    ui: &mut Ui,
++    parts: &Parts,
++    look: &mut Look,
++    words: &RawDevelopWords,
++    base: &RawDevelopSettings,
++    demosaic: Option<Demosaic>,
++) -> Out {
++    let rect = parts.column;
++    ui.painter().rect_filled(rect.with_min_y(rect.top() - 2.0), CornerRadius::ZERO, PANEL);
++    ui.painter().hline(rect.x_range(), rect.top() - 1.0, Stroke::new(2.0, LINE));
++    ui.painter().vline(rect.left(), rect.y_range(), Stroke::new(1.0, LINE));
++    let shown = Stack::new().id_salt("raw-column").fill().scroll(Scroll::vertical()).show_at(ui, rect, |ui, _| {
++        let origin = ui.available_rect_before_wrap().min;
++        let env = Env::of(ui);
++        let mut column = Column {
++            env,
++            words,
++            look: &mut *look,
++            base,
++            defaults: RawDevelopSettings::default(),
++            out: Out::default(),
++            left: origin.x,
++            y: origin.y,
++            ui: &mut *ui,
++        };
++        column.sections(demosaic);
++        let (out, height) = (column.out, column.y - origin.y);
++        ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(COLUMN, height)));
++        out
++    });
++    let out = shown.inner.unwrap_or_default();
++    if !out.edit.is_empty() || out.auto {
++        ui.ctx().request_repaint();
++    }
++    out
++}
+diff --git a/crates/imaging/src/ui/raw_develop/commands.rs b/crates/imaging/src/ui/raw_develop/commands.rs
+index 9787243772..6d77ebf0b8 100644
+--- a/crates/imaging/src/ui/raw_develop/commands.rs
++++ b/crates/imaging/src/ui/raw_develop/commands.rs
+@@ -15,6 +15,9 @@ pub enum RawDevelopCommands {
+     /// Shows the picture before the settings while held.
+     #[command(modal = "in_dialogs", label = "Before", kind = "momentary", default = "Y")]
+     Before,
++    /// Shows the picture before and after the settings side by side, or only after.
++    #[command(modal = "in_dialogs", label = "Before/After", default = "Q")]
++    Compare,
+     /// The sampler tool.
+     #[command(modal = "in_dialogs", label = "Color Sampler Tool", default = "S")]
+     SamplerTool,
+diff --git a/crates/imaging/src/ui/raw_develop/controls.rs b/crates/imaging/src/ui/raw_develop/controls.rs
+index 2a425ad47f..8c421b9fd8 100644
+--- a/crates/imaging/src/ui/raw_develop/controls.rs
++++ b/crates/imaging/src/ui/raw_develop/controls.rs
+@@ -48,7 +48,7 @@ impl Outcome for RawDevelopPanelOutput {
+ pub(super) struct Slider {
+     /// The settings field's name, the key of a tone zone.
+     pub(super) key: &'static str,
+-    word: fn(&RawDevelopWords) -> &Label,
++    pub(super) word: fn(&RawDevelopWords) -> &Label,
+     pub(super) get: fn(&RawDevelopSettings) -> f32,
+     pub(super) set: fn(&mut RawDevelopSettings, f32),
+     pub(super) min: f64,
+@@ -96,16 +96,16 @@ pub(super) const LIGHT: &[Slider] = &[
+     slider!(blacks, -100.0, 100.0),
+ ];
+ 
+-const COLOR: &[Slider] = &[
++pub(super) const COLOR: &[Slider] = &[
+     slider!(temperature, -100.0, 100.0, 1.0, Some(temperature_stops)),
+     slider!(tint, -100.0, 100.0, 1.0, Some(tint_stops)),
+     slider!(vibrance, -100.0, 100.0),
+     slider!(saturation, -100.0, 100.0),
+ ];
+ 
+-const EFFECTS: &[Slider] = &[slider!(texture, -100.0, 100.0), slider!(clarity, -100.0, 100.0), slider!(dehaze, -100.0, 100.0)];
++pub(super) const EFFECTS: &[Slider] = &[slider!(texture, -100.0, 100.0), slider!(clarity, -100.0, 100.0), slider!(dehaze, -100.0, 100.0)];
+ 
+-const VIGNETTE: &[Slider] = &[
++pub(super) const VIGNETTE: &[Slider] = &[
+     slider!(vignette_amount, -100.0, 100.0),
+     slider!(vignette_midpoint, 0.0, 100.0),
+     slider!(vignette_roundness, -100.0, 100.0),
+@@ -113,16 +113,16 @@ const VIGNETTE: &[Slider] = &[
+     slider!(vignette_highlights, 0.0, 100.0),
+ ];
+ 
+-const GRAIN: &[Slider] = &[slider!(grain_amount, 0.0, 100.0), slider!(grain_size, 0.0, 100.0), slider!(grain_roughness, 0.0, 100.0)];
++pub(super) const GRAIN: &[Slider] = &[slider!(grain_amount, 0.0, 100.0), slider!(grain_size, 0.0, 100.0), slider!(grain_roughness, 0.0, 100.0)];
+ 
+-const CURVE_REGIONS: &[Slider] = &[
++pub(super) const CURVE_REGIONS: &[Slider] = &[
+     slider!(curve_highlights, -100.0, 100.0),
+     slider!(curve_lights, -100.0, 100.0),
+     slider!(curve_darks, -100.0, 100.0),
+     slider!(curve_shadows, -100.0, 100.0),
+ ];
+ 
+-const DETAIL: &[Slider] = &[
++pub(super) const DETAIL: &[Slider] = &[
+     slider!(sharpen_amount, 0.0, 150.0),
+     slider!(sharpen_radius, 0.5, 3.0, 0.1),
+     slider!(sharpen_detail, 0.0, 100.0),
+@@ -137,7 +137,7 @@ const DETAIL: &[Slider] = &[
+ pub(super) const GRADING_TAIL: &[Slider] = &[slider!(grade_blending: blending, 0.0, 100.0), slider!(grade_balance: balance, -100.0, 100.0)];
+ 
+ /// The Calibration section's first row.
+-const CALIBRATION: &[Slider] = &[slider!(shadow_tint, -100.0, 100.0)];
++pub(super) const CALIBRATION: &[Slider] = &[slider!(shadow_tint, -100.0, 100.0)];
+ 
+ /// Every table of plain rows.
+ const TABLES: [&[Slider]; 9] = [LIGHT, COLOR, EFFECTS, VIGNETTE, GRAIN, CURVE_REGIONS, DETAIL, GRADING_TAIL, CALIBRATION];
+@@ -211,10 +211,20 @@ pub(super) struct Rows<'p> {
+ }
+ 
+ impl<'p> Rows<'p> {
+-    fn new(base: &'p RawDevelopSettings, defaults: &'p RawDevelopSettings) -> Self {
++    pub(super) fn new(base: &'p RawDevelopSettings, defaults: &'p RawDevelopSettings) -> Self {
+         Rows { base, defaults, pass: Pass::default() }
+     }
+ 
++    /// The edits of the rows shown.
++    pub(super) fn into_edits(self) -> EditEvents<RawDevelopSettings> {
++        self.pass.edit
++    }
++
++    /// The demosaic picked in this pass.
++    pub(super) fn picked_demosaic(&self) -> Option<Demosaic> {
++        self.pass.demosaic
++    }
++
+     /// A slider with a number field over `value`; `set` writes an edit into the settings, and the edit is the pass's.
+     #[allow(clippy::too_many_arguments)]
+     pub(super) fn slider(
+@@ -245,7 +255,7 @@ impl<'p> Rows<'p> {
+     }
+ 
+     /// The Curve section's editor over the point curve.
+-    fn curve(&mut self, ui: &mut Ui, label: &Label) {
++    pub(super) fn curve(&mut self, ui: &mut Ui, label: &Label) {
+         let curve = curve_of(&self.base.point_curve);
+         let shown = CurveEditor::new(label.clone(), Bind::given(curve)).levels(LEVELS as u32).show(ui);
+         self.pass.edit.extend(lift(shown.edit.events, self.base, &|settings: &mut RawDevelopSettings, curve: Curve| {
+@@ -289,7 +299,7 @@ impl<'p> Rows<'p> {
+     }
+ 
+     /// The Demosaic select of the Detail section.
+-    fn demosaic(&mut self, ui: &mut Ui, words: &RawDevelopWords, current: Demosaic) {
++    pub(super) fn demosaic(&mut self, ui: &mut Ui, words: &RawDevelopWords, current: Demosaic) {
+         let entries = [
+             Entry::new(Demosaic::Ahd, words.demosaic_ahd.clone()),
+             Entry::new(Demosaic::Mhc, words.demosaic_mhc.clone()),
+diff --git a/crates/imaging/src/ui/raw_develop/mixer.rs b/crates/imaging/src/ui/raw_develop/mixer.rs
+index 036679fa1f..bf3918b298 100644
+--- a/crates/imaging/src/ui/raw_develop/mixer.rs
++++ b/crates/imaging/src/ui/raw_develop/mixer.rs
+@@ -12,15 +12,15 @@ use super::words::RawDevelopWords;
+ use crate::raw::{GradeWheel, RawDevelopSettings};
+ 
+ /// Reads a band's value of a tab from the settings.
+-type BandGet = fn(&RawDevelopSettings, usize) -> f32;
++pub(super) type BandGet = fn(&RawDevelopSettings, usize) -> f32;
+ /// Writes a band's value of a tab into the settings.
+-type BandSet = fn(&mut RawDevelopSettings, usize, f32);
++pub(super) type BandSet = fn(&mut RawDevelopSettings, usize, f32);
+ /// A band's word.
+-type BandWord = fn(&RawDevelopWords) -> &Label;
++pub(super) type BandWord = fn(&RawDevelopWords) -> &Label;
+ 
+ /// The Color Mixer's tabs: the band property a row edits.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+-enum MixerTab {
++pub(super) enum MixerTab {
+     Hue,
+     Saturation,
+     Luminance,
+@@ -28,7 +28,7 @@ enum MixerTab {
+ 
+ impl MixerTab {
+     /// Reads and writes the tab's value of band `k`.
+-    fn accessors(self) -> (BandGet, BandSet) {
++    pub(super) fn accessors(self) -> (BandGet, BandSet) {
+         match self {
+             MixerTab::Hue => (|s, k| s.hsl_hue[k], |s, k, v| s.hsl_hue[k] = v),
+             MixerTab::Saturation => (|s, k| s.hsl_sat[k], |s, k, v| s.hsl_sat[k] = v),
+@@ -38,7 +38,7 @@ impl MixerTab {
+ }
+ 
+ /// The eight bands: their word and the hue (degrees) their track is drawn around.
+-const BANDS: [(BandWord, f32); 8] = [
++pub(super) const BANDS: [(BandWord, f32); 8] = [
+     (|w| &w.band_reds, 0.0),
+     (|w| &w.band_oranges, 30.0),
+     (|w| &w.band_yellows, 60.0),
+@@ -50,7 +50,7 @@ const BANDS: [(BandWord, f32); 8] = [
+ ];
+ 
+ /// The track of a band's row on `tab`: the hue shifting around the band, the saturation rising, the luminance rising.
+-fn band_stops(tab: MixerTab, hue: f32) -> Vec<DataColor> {
++pub(super) fn band_stops(tab: MixerTab, hue: f32) -> Vec<DataColor> {
+     let color = |h: f32, s: f32, v: f32| {
+         let unit = (h / 360.0).rem_euclid(1.0);
+         DataColor::new(Color32::from(egui::ecolor::Hsva::new(unit, s, v, 1.0)))
+@@ -64,13 +64,13 @@ fn band_stops(tab: MixerTab, hue: f32) -> Vec<DataColor> {
+ 
+ /// One grading wheel: its word and its settings field.
+ #[derive(Clone, Copy)]
+-struct Wheel {
+-    word: fn(&RawDevelopWords) -> &Label,
+-    get: fn(&RawDevelopSettings) -> &GradeWheel,
+-    get_mut: fn(&mut RawDevelopSettings) -> &mut GradeWheel,
++pub(super) struct Wheel {
++    pub(super) word: fn(&RawDevelopWords) -> &Label,
++    pub(super) get: fn(&RawDevelopSettings) -> &GradeWheel,
++    pub(super) get_mut: fn(&mut RawDevelopSettings) -> &mut GradeWheel,
+ }
+ 
+-const WHEELS: [Wheel; 4] = [
++pub(super) const WHEELS: [Wheel; 4] = [
+     Wheel { word: |w| &w.wheel_shadows, get: |s| &s.grade_shadows, get_mut: |s| &mut s.grade_shadows },
+     Wheel { word: |w| &w.wheel_midtones, get: |s| &s.grade_midtones, get_mut: |s| &mut s.grade_midtones },
+     Wheel { word: |w| &w.wheel_highlights, get: |s| &s.grade_highlights, get_mut: |s| &mut s.grade_highlights },
+diff --git a/crates/imaging/src/ui/raw_develop/mod.rs b/crates/imaging/src/ui/raw_develop/mod.rs
+index d528e75d36..b2bc76ef25 100644
+--- a/crates/imaging/src/ui/raw_develop/mod.rs
++++ b/crates/imaging/src/ui/raw_develop/mod.rs
+@@ -14,6 +14,7 @@
+ //!
+ //! [`FullWindowWorkspace`]: craft_ui::dialog::FullWindowWorkspace
+ 
++mod camera;
+ mod commands;
+ pub(crate) mod controls;
+ pub(crate) mod filmstrip;
+@@ -29,8 +30,7 @@ mod sync;
+ mod words;
+ 
+ use std::cell::{Cell, RefCell};
+-use std::sync::Arc;
+-use std::time::Duration;
++use std::sync::{Arc, LazyLock};
+ 
+ use craft_behavior::edit_history::Step;
+ use craft_behavior::kurbo::Rect as DocRect;
+@@ -41,20 +41,21 @@ use craft_theme::TypeRole;
+ use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, ZoomTool};
+ use craft_ui::contract::{Bind, Pattern, Politeness, Remember as _, Show as _, ShowContainer as _, announce};
+ use craft_ui::dialog::{
+-    DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
+-    FullWindowWorkspace, FullWindowZoomBar, WorkspaceCx, WorkspacePass, serde_fields, set_serde_field,
++    DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowTitle, FullWindowView, FullWindowWorkspace, WorkspaceCx, WorkspacePass,
++    serde_fields, set_serde_field,
+ };
+ use craft_ui::display::Text;
+ use craft_ui::layout_components::{Row, Stack};
+ use craft_ui::primitives::Checker;
+ use craft_ui::runtime::commands::{CommandSet as _, CommandState, Commands as _, FirePhase};
+-use craft_ui::runtime::env::{Env, Label};
++use craft_ui::runtime::env::{Env, Label, ThemeScope, with_env};
+ use craft_ui::runtime::memory::{SaveKey, run_value, saved_value, set_run_value, set_saved_value};
+ use craft_ui::runtime::pending::Pending;
+ use craft_ui::runtime::windows::WindowSpec;
+ use craft_ui::runtime::words::CommonWords;
+-use craft_ui::sections::{DialogRole, FooterButton};
+-use egui::{Context, Id, Ui};
++use craft_ui::sections::{DialogButtonLook, DialogRole, FooterButton};
++use craft_ui::style::DataColor;
++use egui::{Context, Id, Ui, UiBuilder};
+ 
+ pub use commands::RawDevelopCommands;
+ pub use controls::{RawDevelopPanel, RawDevelopPanelOutput};
+@@ -75,6 +76,10 @@ use crate::ui::live_preview::settings_hash;
+ use crate::ui::scopes::{ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePanel, ScopePanelState, ScopeSettings};
+ use grid::Mark;
+ 
++/// The window's own greys, those of the reference application's raw filter.
++static THEME: LazyLock<Option<Arc<craft_theme::ThemeDef>>> =
++    LazyLock::new(|| craft_theme::format::parse(include_bytes!("theme.json")).ok().map(|file| Arc::new(file.theme)));
++
+ /// The saved slot of the scope's settings, shared by every open of the workspace.
+ const SCOPE_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.scope");
+ /// The saved slot of how the raws are browsed (grid view, sort, filmstrip orientation and what its tiles show).
+@@ -353,8 +358,6 @@ enum RawTool {
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum Footer {
+     Finish(RawFinish),
+-    Save,
+-    Load,
+     Cancel,
+ }
+ 
+@@ -384,6 +387,10 @@ enum Action {
+     Saved(SaveImagesOptions),
+     /// Stop Saving.
+     StopSaving,
++    /// Save Settings.
++    SaveSettings,
++    /// Load Settings.
++    LoadSettings,
+ }
+ 
+ /// The RAW Develop workspace, titled "RAW Develop (name)" or "RAW Develop Filter (layer)".
+@@ -452,9 +459,9 @@ pub struct RawDevelopWorkspace {
+     /// A batch of automation fields runs: what waits for it to succeed.
+     batch: Option<Batch>,
+     navigation: NavigationOptions,
+-    checkerboard: Option<Checker>,
+     view: FullWindowView,
+     before: bool,
++    look: camera::Look,
+     tool: RawTool,
+     zoom_tool: Option<ZoomTool>,
+     canvas: Option<Id>,
+@@ -470,7 +477,6 @@ pub struct RawDevelopWorkspace {
+     /// The Alt-drag of Exposure, Whites or Blacks that shows the clipping overlay while it lasts.
+     diagnostic: Option<ClippingDiagnostic>,
+     status: Option<Label>,
+-    last_done: Option<(Duration, Option<Label>)>,
+     /// The develop a slider drag's newer settings wait behind.
+     coalesce: preview::Coalesce,
+     queued: Vec<RawDevelopEvent>,
+@@ -521,9 +527,9 @@ impl RawDevelopWorkspace {
+             filmstrip: open.filmstrip,
+             current: open.current,
+             navigation: open.navigation,
+-            checkerboard: open.checkerboard,
+             view: FullWindowView::new(),
+             before: false,
++            look: camera::Look::default(),
+             tool: RawTool::default(),
+             zoom_tool: None,
+             canvas: None,
+@@ -536,7 +542,6 @@ impl RawDevelopWorkspace {
+             sampler_cache: SamplerCache::default(),
+             diagnostic: None,
+             status: None,
+-            last_done: None,
+             coalesce: preview::Coalesce::default(),
+             queued: Vec::new(),
+             requested: None,
+@@ -1187,397 +1192,409 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+         if self.target == RawTarget::OpenRaw {
+             plan.push((Footer::Finish(RawFinish::Done), finishing(FooterButton::new(words.done.clone(), DialogRole::Other))));
+         }
+-        plan.push((Footer::Save, FooterButton::new(words.save_settings.clone(), DialogRole::Other).stays_open(true)));
+-        plan.push((Footer::Load, FooterButton::new(words.load_settings.clone(), DialogRole::Other).stays_open(true)));
+         plan.push((Footer::Cancel, FooterButton::new(common.cancel.clone(), DialogRole::Cancel)));
+         let (kinds, buttons): (Vec<Footer>, Vec<FooterButton>) = plan.into_iter().unzip();
+ 
+-        let settings_hash_key = settings_hash(&[format!("{:?}", (&self.settings, self.demosaic)).as_bytes()]);
++        // What the preview develops: the settings, less a section whose eye is held.
++        let developed = self.look.developed(&self.settings);
++        let settings_hash_key = settings_hash(&[format!("{:?}", (&developed, self.demosaic)).as_bytes()]);
++        let subject = self.subject_label(&env, &words);
+         let can_step = (self.history.can_undo(), self.history.can_redo());
+         let actions = RefCell::new(Vec::<Action>::new());
++        let offers_save = !self.save_formats.is_empty();
++        let theme = THEME.as_ref().map_or_else(ThemeScope::new, |theme| ThemeScope::new().theme(Arc::clone(theme)));
+         let ws = RefCell::new(&mut *self);
+-
+-        let shown = FullWindowDialog::new(title)
+-            // The OS title bar and its window buttons: the dialog's header draws no minimize, maximize or close, so an
+-            // inherited integrated frame (Windows) leaves a window that opens as large as the screen no way to shrink it.
+-            .own_window(WindowSpec::dialog().chrome(WindowChrome::Native))
+-            .remember(SaveKey::new("craft_imaging.raw_develop.window"))
+-            .opened(open)
+-            .command_scope(RawDevelopCommands::SCOPE)
+-            .buttons(buttons)
+-            .sides(|ui, _| {
+-                let mut guard = ws.borrow_mut();
+-                let w = &mut **guard;
+-                let settings = w.settings.clone();
+-                let demosaic = w.demosaic;
+-                let original = w.original.clone();
+-                let (before, floating_now) = (w.before, w.floating);
+-                let (at, has_selection) = (w.hover, source.has_selection());
+-                let (offers_save, save_on, progress) = (!w.save_formats.is_empty(), w.save_enabled(RawDevelopCommands::SaveImages), w.save_progress);
+-                FullWindowSide::new(words.settings.clone()).fill_rest().show(ui, |ui, _| {
+-                    Row::new().show(ui, |ui, _| {
+-                        if offers_save && save_images::save_button(ui, &save_words, save_on) {
+-                            actions.borrow_mut().push(Action::Save(RawDevelopCommands::SaveImages));
+-                        }
+-                        sync::settings_button(ui, &words);
+-                    });
+-                    if let Some(progress) = progress
+-                        && save_images::progress_row(ui, progress, &save_words)
+-                    {
+-                        actions.borrow_mut().push(Action::StopSaving);
+-                    }
+-                    let mut floating = floating_now;
+-                    if let Some(state) = w.scope.as_mut()
+-                        && !floating_now
+-                    {
+-                        let region = state.settings.selected_region;
+-                        let mut out = None;
+-                        source.scope(before, region, at, &mut |frame| {
+-                            let strip = RawScopeStrip::new(&mut *state, frame.as_ref(), Bind::given(settings.clone()))
+-                                .floating(Bind::bound(&mut floating))
+-                                .has_selection(has_selection)
+-                                .show(ui);
+-                            out = Some(strip);
+-                        });
+-                        // A source that shows no frame still gets its strip.
+-                        let strip = out.unwrap_or_else(|| {
+-                            RawScopeStrip::new(&mut *state, None, Bind::given(settings.clone()))
+-                                .floating(Bind::bound(&mut floating))
+-                                .has_selection(has_selection)
+-                                .show(ui)
+-                        });
+-                        actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
++        let set_look = |overrides: &mut craft_ui::runtime::env::Overrides| {
++            overrides.values.set(DialogButtonLook::Quiet);
++        };
++        let shown = with_env(ui, set_look, |ui| {
++            FullWindowDialog::new(title)
++                // The OS title bar and its window buttons: the dialog's header draws no minimize, maximize or close, so an
++                // inherited integrated frame (Windows) leaves a window that opens as large as the screen no way to shrink it.
++                .own_window(WindowSpec::dialog().chrome(WindowChrome::Native))
++                .remember(SaveKey::new("craft_imaging.raw_develop.window"))
++                .opened(open)
++                .command_scope(RawDevelopCommands::SCOPE)
++                .theme(theme)
++                .buttons(buttons)
++                .bar(|ui, _| match camera::title_bar(ui, &words, subject.as_str(), offers_save) {
++                    Some(camera::Title::Save) if offers_save => actions.borrow_mut().push(Action::Save(RawDevelopCommands::SaveImages)),
++                    Some(camera::Title::Save | camera::Title::SaveSettings) => actions.borrow_mut().push(Action::SaveSettings),
++                    Some(camera::Title::LoadSettings) => actions.borrow_mut().push(Action::LoadSettings),
++                    None => {}
++                })
++                .show(ui, |ui, cx| {
++                    let mut guard = ws.borrow_mut();
++                    let w = &mut **guard;
++                    while let Some(step) = cx.take_step(can_step.0, can_step.1) {
++                        w.end_gesture(&ctx, CancelReason::UndoDuringGesture);
++                        actions.borrow_mut().push(Action::Step(step));
+                     }
+-                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
+-                    if let Some(demosaic) = demosaic {
+-                        panel = panel.demosaic(demosaic);
++                    for (command, enabled) in &settings_states {
++                        cx.publish(*command, CommandState::new().enabled(*enabled));
+                     }
+-                    let out = panel.show(ui);
+-                    let mut queued = actions.borrow_mut();
+-                    queued.extend(out.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
+-                    if out.auto {
+-                        queued.push(Action::Auto);
++                    let mut view = w.view;
++                    while let Some((command, _)) = cx.take_command::<ViewCommands>() {
++                        view.apply(command);
+                     }
+-                    if let Some(next) = out.demosaic {
+-                        queued.push(Action::Demosaic(next));
++                    w.view = view;
++                    for (command, state) in w.command_states() {
++                        cx.publish(command, state);
+                     }
+-                    w.floating = floating;
+-                });
+-            })
+-            .show(ui, |ui, cx| {
+-                let mut guard = ws.borrow_mut();
+-                let w = &mut **guard;
+-                while let Some(step) = cx.take_step(can_step.0, can_step.1) {
+-                    w.end_gesture(&ctx, CancelReason::UndoDuringGesture);
+-                    actions.borrow_mut().push(Action::Step(step));
+-                }
+-                for (command, enabled) in &settings_states {
+-                    cx.publish(*command, CommandState::new().enabled(*enabled));
+-                }
+-                let mut view = w.view;
+-                while let Some((command, _)) = cx.take_command::<ViewCommands>() {
+-                    view.apply(command);
+-                }
+-                w.view = view;
+-                for (command, state) in w.command_states() {
+-                    cx.publish(command, state);
+-                }
+-                while let Some((command, fired)) = cx.take_command::<RawDevelopCommands>() {
+-                    if fired.phase == FirePhase::Press {
+-                        if let Some(mark) = RawDevelopWorkspace::mark_of(command) {
+-                            actions.borrow_mut().push(Action::Mark(mark));
+-                        }
+-                        w.run_browse(command);
+-                    }
+-                    match (command, fired.phase) {
+-                        (RawDevelopCommands::Before, FirePhase::Press) => w.before = true,
+-                        (RawDevelopCommands::Before, FirePhase::Release) => w.before = false,
+-                        (RawDevelopCommands::SamplerTool, FirePhase::Press) => {
+-                            w.end_gesture(&ctx, CancelReason::Removed);
+-                            w.tool = RawTool::Sampler;
+-                        }
+-                        (RawDevelopCommands::Hand, FirePhase::Press) => {
+-                            w.end_gesture(&ctx, CancelReason::Removed);
+-                            w.tool = RawTool::Hand;
+-                        }
+-                        (RawDevelopCommands::Zoom, FirePhase::Press) => {
+-                            w.end_gesture(&ctx, CancelReason::Removed);
+-                            w.tool = RawTool::Zoom;
++                    while let Some((command, fired)) = cx.take_command::<RawDevelopCommands>() {
++                        if fired.phase == FirePhase::Press {
++                            if let Some(mark) = RawDevelopWorkspace::mark_of(command) {
++                                actions.borrow_mut().push(Action::Mark(mark));
++                            }
++                            w.run_browse(command);
+                         }
+-                        (RawDevelopCommands::SelectAll, FirePhase::Press) if w.filmstrip.len() > 1 => {
+-                            let all: Vec<usize> = (0..w.filmstrip.len()).collect();
+-                            let _ = w.select(&all);
++                        match (command, fired.phase) {
++                            (RawDevelopCommands::Before, FirePhase::Press) => w.before = true,
++                            (RawDevelopCommands::Before, FirePhase::Release) => w.before = false,
++                            (RawDevelopCommands::Compare, FirePhase::Press) => w.look.toggle_compare(),
++                            (RawDevelopCommands::SamplerTool, FirePhase::Press) => {
++                                w.end_gesture(&ctx, CancelReason::Removed);
++                                w.tool = RawTool::Sampler;
++                            }
++                            (RawDevelopCommands::Hand, FirePhase::Press) => {
++                                w.end_gesture(&ctx, CancelReason::Removed);
++                                w.tool = RawTool::Hand;
++                            }
++                            (RawDevelopCommands::Zoom, FirePhase::Press) => {
++                                w.end_gesture(&ctx, CancelReason::Removed);
++                                w.tool = RawTool::Zoom;
++                            }
++                            (RawDevelopCommands::SelectAll, FirePhase::Press) if w.filmstrip.len() > 1 => {
++                                let all: Vec<usize> = (0..w.filmstrip.len()).collect();
++                                let _ = w.select(&all);
++                            }
++                            (command, FirePhase::Press) if SETTINGS_FIELDS.iter().any(|(_, settings)| *settings == command) => {
++                                actions.borrow_mut().push(Action::Settings(command));
++                            }
++                            (command, FirePhase::Press) if SAVE_COMMANDS.contains(&command) => {
++                                actions.borrow_mut().push(Action::Save(command));
++                            }
++                            _ => {}
+                         }
+-                        (command, FirePhase::Press) if SETTINGS_FIELDS.iter().any(|(_, settings)| *settings == command) => {
+-                            actions.borrow_mut().push(Action::Settings(command));
++                    }
++
++                    // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
++                    // A develop still running for older settings runs on and shows; the newest settings' job is submitted
++                    // beside it, and the source decides whether it waits (`Coalesce`).
++                    let (visible, zoom) = w.visible();
++                    let key: preview::PreviewKey = (revision, settings_hash_key, format!("{visible:?}"), zoom.to_bits());
++                    let request = RawPreviewRequest::new(revision, developed.clone(), w.demosaic, visible, zoom);
++                    let status = cx.pending(key.clone(), || source.develop(&request)).clone();
++                    let kept_loading = match w.coalesce.kept(&key) {
++                        Some((kept, kept_request)) => {
++                            let kept_status = cx.pending(kept, || source.develop(&kept_request)).clone();
++                            matches!(kept_status, Pending::Loading { .. })
+                         }
+-                        (command, FirePhase::Press) if SAVE_COMMANDS.contains(&command) => {
+-                            actions.borrow_mut().push(Action::Save(command));
++                        None => false,
++                    };
++                    w.coalesce.settle(&key, &request, matches!(status, Pending::Loading { .. }), kept_loading);
++                    // Only a message is worth a place in the zoom bar; the develop's time and backend are the inspector's.
++                    let note: Option<Label> = w.status.clone().or_else(|| match &status {
++                        Pending::Failed(error) => Some(Label::from(error.clone())),
++                        _ => None,
++                    });
++
++                    let raster: &dyn RasterSource = if w.before { source.before() } else { source.after() };
++                    let state_settings = w.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();
++                    let mode = state_settings.clipping_mode(w.diagnostic);
++                    let mode = (mode != ClippingMode::None).then_some(mode);
++                    let readouts = if w.samplers.points().is_empty() {
++                        None
++                    } else {
++                        let rev = settings_hash(&[&revision.to_le_bytes(), &settings_hash_key.to_le_bytes()]);
++                        Some(preview::sampler_readouts(&w.samplers, source, w.before, rev, state_settings.lab_readouts, &mut w.sampler_cache))
++                    };
++                    let carried = w.sampler_tool.carried();
++                    let size = [w.size.width, w.size.height];
++                    let navigation = w.navigation;
++                    let tool = w.tool;
++                    let show_strip = w.filmstrip.len() > 1;
++                    let items = w.filmstrip.clone();
++                    let browse = RefCell::new(w.browse.clone().unwrap_or_default());
++                    let order = browse.borrow().order(&items);
++                    let (vertical, grid_on) = {
++                        let browse = browse.borrow();
++                        (browse.orientation == StripOrientation::Vertical, show_strip && browse.grid)
++                    };
++                    let marks_on = w.target == RawTarget::OpenRaw && !items.is_empty();
++                    let offers_save = !w.save_formats.is_empty();
++                    let current = Cell::new(w.current);
++                    let selected = RefCell::new(w.selected.clone());
++                    let rated = RefCell::new(None::<(Vec<usize>, u8)>);
++                    let star_mark = Cell::new(None::<Mark>);
++                    let mut hover = None;
++                    let mut canvas_id = None;
++                    // The filmstrip and the bar under it: its tiles in the sort's order, the filter's ones only.
++                    let strip = |ui: &mut Ui| {
++                        let browse_now = browse.borrow().clone();
++                        let mut at = current.get();
++                        let mut selection = selected.borrow_mut();
++                        let out = RawFilmstrip::new(&items, Bind::bound(&mut at))
++                            .selected(&mut selection)
++                            .order(&order)
++                            .orientation(browse_now.orientation)
++                            .shows(browse_now.show_names, browse_now.show_marks)
++                            .save_rows(offers_save)
++                            .show(ui);
++                        current.set(at);
++                        if let Some(found) = out.rated {
++                            *rated.borrow_mut() = Some(found);
+                         }
+-                        _ => {}
+-                    }
+-                }
++                        grid::browse_bar(ui, &words, &items, &mut browse.borrow_mut());
++                    };
+ 
+-                // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
+-                // A develop still running for older settings runs on and shows; the newest settings' job is submitted
+-                // beside it, and the source decides whether it waits (`Coalesce`).
+-                let (visible, zoom) = w.visible();
+-                let key: preview::PreviewKey = (revision, settings_hash_key, format!("{visible:?}"), zoom.to_bits());
+-                let request = RawPreviewRequest::new(revision, w.settings.clone(), w.demosaic, visible, zoom);
+-                let status = cx.pending(key.clone(), || source.develop(&request)).clone();
+-                let kept_loading = match w.coalesce.kept(&key) {
+-                    Some((kept, kept_request)) => {
+-                        let kept_status = cx.pending(kept, || source.develop(&kept_request)).clone();
+-                        if let Pending::Ready(done) = &kept_status {
+-                            w.last_done = Some((done.timing, done.backend.clone()));
++                    Stack::new().fill().command_scope(ScopeCommand::SCOPE).show(ui, |ui, scope_cx| {
++                        while let Some((command, _)) = scope_cx.take_command::<ScopeCommand>() {
++                            if let Some(state) = w.scope.as_mut() {
++                                ScopePanel::run_command(state, command);
++                            }
+                         }
+-                        matches!(kept_status, Pending::Loading { .. })
+-                    }
+-                    None => false,
+-                };
+-                w.coalesce.settle(&key, &request, matches!(status, Pending::Loading { .. }), kept_loading);
+-                if let Pending::Ready(done) = &status {
+-                    w.last_done = Some((done.timing, done.backend.clone()));
+-                }
+-                let progress = FullWindowStatus::of(&status).progress();
+-                let note: Option<Label> = w.status.clone().or_else(|| {
+-                    w.last_done.as_ref().map(|(timing, backend)| {
+-                        let milliseconds = timing.as_millis().to_string();
+-                        match backend {
+-                            Some(backend) => {
+-                                Label::from(words.preview_ms_backend.fill(&[("n", milliseconds.as_str()), ("backend", backend.as_str())]))
++                        let parts = camera::Parts::of(ui.available_rect_before_wrap());
++                        if let Some(progress) = w.save_progress {
++                            let room = parts.picture.with_min_y(parts.picture.bottom() - 40.0);
++                            let stop = ui.scope_builder(UiBuilder::new().id_salt("raw-saving").max_rect(room), |ui| {
++                                save_images::progress_row(ui, progress, &save_words)
++                            });
++                            if stop.inner {
++                                actions.borrow_mut().push(Action::StopSaving);
+                             }
+-                            None => Label::from(words.preview_ms.fill(&[("n", milliseconds.as_str())])),
+                         }
+-                    })
+-                });
+-
+-                let raster: &dyn RasterSource = if w.before { source.before() } else { source.after() };
+-                let state_settings = w.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();
+-                let mode = state_settings.clipping_mode(w.diagnostic);
+-                let mode = (mode != ClippingMode::None).then_some(mode);
+-                let readouts = if w.samplers.points().is_empty() {
+-                    None
+-                } else {
+-                    let rev = settings_hash(&[&revision.to_le_bytes(), &settings_hash_key.to_le_bytes()]);
+-                    Some(preview::sampler_readouts(&w.samplers, source, w.before, rev, state_settings.lab_readouts, &mut w.sampler_cache))
+-                };
+-                let carried = w.sampler_tool.carried();
+-                let size = [w.size.width, w.size.height];
+-                let navigation = w.navigation;
+-                let checkerboard = w.checkerboard;
+-                let tool = w.tool;
+-                let show_strip = w.filmstrip.len() > 1;
+-                let items = w.filmstrip.clone();
+-                let browse = RefCell::new(w.browse.clone().unwrap_or_default());
+-                let order = browse.borrow().order(&items);
+-                let (vertical, grid_on) = {
+-                    let browse = browse.borrow();
+-                    (browse.orientation == StripOrientation::Vertical, show_strip && browse.grid)
+-                };
+-                let marks_on = w.target == RawTarget::OpenRaw && !items.is_empty();
+-                let offers_save = !w.save_formats.is_empty();
+-                let current = Cell::new(w.current);
+-                let selected = RefCell::new(w.selected.clone());
+-                let rated = RefCell::new(None::<(Vec<usize>, u8)>);
+-                let star_mark = Cell::new(None::<Mark>);
+-                let mut hover = None;
+-                let mut canvas_id = None;
+-                // The filmstrip and the bar under it: its tiles in the sort's order, the filter's ones only.
+-                let strip = |ui: &mut Ui| {
+-                    let browse_now = browse.borrow().clone();
+-                    let mut at = current.get();
+-                    let mut selection = selected.borrow_mut();
+-                    let out = RawFilmstrip::new(&items, Bind::bound(&mut at))
+-                        .selected(&mut selection)
+-                        .order(&order)
+-                        .orientation(browse_now.orientation)
+-                        .shows(browse_now.show_names, browse_now.show_marks)
+-                        .save_rows(offers_save)
+-                        .show(ui);
+-                    current.set(at);
+-                    if let Some(found) = out.rated {
+-                        *rated.borrow_mut() = Some(found);
+-                    }
+-                    grid::browse_bar(ui, &words, &items, &mut browse.borrow_mut());
+-                };
+-
+-                Stack::new().fill().command_scope(ScopeCommand::SCOPE).show(ui, |ui, scope_cx| {
+-                    while let Some((command, _)) = scope_cx.take_command::<ScopeCommand>() {
+-                        if let Some(state) = w.scope.as_mut() {
+-                            ScopePanel::run_command(state, command);
++                        // The histogram, the Edit column and the tools, at the end edge.
++                        let settings = w.settings.clone();
++                        let (before, at) = (w.before, w.hover);
++                        let region = w.scope.as_ref().is_some_and(|state| state.settings.selected_region);
++                        source.scope(before, region, at, &mut |frame| {
++                            let edits = camera::histogram(ui, &parts, &mut w.look, w.scope.as_mut(), frame.as_ref(), &settings);
++                            actions.borrow_mut().extend(edits.into_iter().map(|event| Action::Edit(Box::new(event))));
++                        });
++                        let out = camera::column(ui, &parts, &mut w.look, &words, &settings, w.demosaic);
++                        {
++                            let mut queued = actions.borrow_mut();
++                            queued.extend(out.edit.into_iter().map(|event| Action::Edit(Box::new(event))));
++                            if out.auto {
++                                queued.push(Action::Auto);
++                            }
++                            if let Some(next) = out.demosaic {
++                                queued.push(Action::Demosaic(next));
++                            }
+                         }
+-                    }
+-                    Row::new().fill().show(ui, |ui, _| {
+-                        if show_strip && vertical {
+-                            Stack::new().show(ui, |ui, _| strip(ui));
++                        let now = match w.tool {
++                            RawTool::Zoom => camera::Pick::Zoom,
++                            RawTool::Hand => camera::Pick::Hand,
++                            RawTool::Sampler => camera::Pick::Sampler,
++                        };
++                        if let Some(pick) = camera::tools(ui, &parts, &mut w.look, &words, now) {
++                            w.end_gesture(&ctx, CancelReason::Removed);
++                            w.tool = match pick {
++                                camera::Pick::Zoom => RawTool::Zoom,
++                                camera::Pick::Hand => RawTool::Hand,
++                                camera::Pick::Sampler => RawTool::Sampler,
++                            };
+                         }
+-                        let mut body = Stack::new().fill();
+-                        if marks_on || (show_strip && !vertical) {
+-                            body = body.footer(|ui, _| {
+-                                if marks_on
+-                                    && (!grid_on || order.contains(&current.get()))
+-                                    && let Some(item) = items.get(current.get())
+-                                {
+-                                    Row::new().fill_width().align(craft_ui::layout::RowAlign::Center).show(ui, |ui, _| {
+-                                        if let Some(mark) = grid::star_bar(ui, &words, item) {
+-                                            star_mark.set(Some(mark));
++                        camera::zoom_bar(ui, parts.zoom, &mut view, &mut w.look, note.as_ref().map(Label::as_str));
++                        let (compare, grid_shown) = (w.look.compare, w.look.grid);
++                        let _ = ui.scope_builder(UiBuilder::new().id_salt("raw-picture").max_rect(parts.picture), |ui| {
++                            Row::new().fill().show(ui, |ui, _| {
++                                if show_strip && vertical {
++                                    Stack::new().show(ui, |ui, _| strip(ui));
++                                }
++                                let mut body = Stack::new().fill();
++                                if marks_on || (show_strip && !vertical) {
++                                    body = body.footer(|ui, _| {
++                                        if marks_on
++                                            && (!grid_on || order.contains(&current.get()))
++                                            && let Some(item) = items.get(current.get())
++                                        {
++                                            Row::new().fill_width().align(craft_ui::layout::RowAlign::Center).show(ui, |ui, _| {
++                                                if let Some(mark) = grid::star_bar(ui, &words, item) {
++                                                    star_mark.set(Some(mark));
++                                                }
++                                            });
++                                        }
++                                        if show_strip && !vertical {
++                                            strip(ui);
+                                         }
+                                     });
+                                 }
+-                                if show_strip && !vertical {
+-                                    strip(ui);
+-                                }
+-                            });
+-                        }
+-                        body.show(ui, |ui, _| {
+-                            let mut bar = FullWindowZoomBar::new(Bind::bound(&mut view)).progress(progress);
+-                            if let Some(note) = note.clone() {
+-                                bar = bar.note(note);
+-                            }
+-                            bar.show(ui);
+-                            if show_strip && browse.borrow().filter_bar {
+-                                let mut held = browse.borrow_mut();
+-                                grid::filter_row(ui, &words, &items, &mut held.filter);
+-                            }
+-                            if let Some(readouts) = &readouts {
+-                                Row::new().show(ui, |ui, _| {
+-                                    for readout in readouts.iter() {
+-                                        let text = match readout.lab {
+-                                            Some([l, a, b]) => Label::from(words.sampler_readout_lab.fill(&[
+-                                                ("n", readout.number.to_string().as_str()),
+-                                                ("l", l.to_string().as_str()),
+-                                                ("a", a.to_string().as_str()),
+-                                                ("b", b.to_string().as_str()),
+-                                            ])),
+-                                            None => Label::from(words.sampler_readout.fill(&[
+-                                                ("n", readout.number.to_string().as_str()),
+-                                                ("r", readout.rgb[0].to_string().as_str()),
+-                                                ("g", readout.rgb[1].to_string().as_str()),
+-                                                ("b", readout.rgb[2].to_string().as_str()),
+-                                            ])),
++                                body.show(ui, |ui, _| {
++                                    if show_strip && browse.borrow().filter_bar {
++                                        let mut held = browse.borrow_mut();
++                                        grid::filter_row(ui, &words, &items, &mut held.filter);
++                                    }
++                                    if let Some(readouts) = &readouts {
++                                        Row::new().show(ui, |ui, _| {
++                                            for readout in readouts.iter() {
++                                                let text = match readout.lab {
++                                                    Some([l, a, b]) => Label::from(words.sampler_readout_lab.fill(&[
++                                                        ("n", readout.number.to_string().as_str()),
++                                                        ("l", l.to_string().as_str()),
++                                                        ("a", a.to_string().as_str()),
++                                                        ("b", b.to_string().as_str()),
++                                                    ])),
++                                                    None => Label::from(words.sampler_readout.fill(&[
++                                                        ("n", readout.number.to_string().as_str()),
++                                                        ("r", readout.rgb[0].to_string().as_str()),
++                                                        ("g", readout.rgb[1].to_string().as_str()),
++                                                        ("b", readout.rgb[2].to_string().as_str()),
++                                                    ])),
++                                                };
++                                                Text::new(text).role(TypeRole::Caption).show(ui);
++                                            }
++                                        });
++                                    }
++                                    if grid_on {
++                                        let out =
++                                            grid::grid_view(ui, &items, &order, current.get(), &mut selected.borrow_mut(), &mut browse.borrow_mut());
++                                        if let Some(index) = out.picked {
++                                            current.set(index);
++                                        }
++                                        if out.rated.is_some() {
++                                            *rated.borrow_mut() = out.rated;
++                                        }
++                                        return;
++                                    }
++                                    // White and light grey, as the reference shows transparency here, whatever the document's grid.
++                                    let grey = |level: u8| DataColor::new(egui::Color32::from_gray(level));
++                                    let checker = Checker::new().size(8.0).colors(grey(0xff), grey(0xcc));
++                                    let area = ui.available_rect_before_wrap();
++                                    let (first, second) = camera::halves(area, compare);
++                                    // Before has a view of its own room that follows, and leads, the one of After.
++                                    let mut lead = None;
++                                    let mut before_hover = None;
++                                    if let Some(room) = first {
++                                        let mut own = view;
++                                        let shown = ui.scope_builder(UiBuilder::new().id_salt("raw-before").max_rect(room), |ui| {
++                                            FullWindowCanvas::new(Bind::bound(&mut own), source.before())
++                                                .navigation(navigation)
++                                                .checkerboard(checker)
++                                                .show(ui)
++                                        });
++                                        let (was, now) = (view.view(), own.view());
++                                        let moved = (was.zoom - now.zoom).abs() > 1e-9 || (was.center - now.center).hypot() > 1e-6;
++                                        lead = (moved && shown.inner.response.contains_pointer()).then_some(own);
++                                        before_hover = shown.inner.hover;
++                                    }
++                                    let samplers = &w.samplers;
++                                    let clipping_label = words.clipping.clone();
++                                    let samplers_label = words.samplers.clone();
++                                    // The mask the source hands out is held for the pass; the overlay borrows it.
++                                    let clipping = mode.and_then(|mode| preview::clipping_state(source, mode).map(|held| (held, mode)));
++                                    let controls = move |ui: &mut Ui, rect: egui::Rect| {
++                                        if let Some((held, mode)) = &clipping {
++                                            preview::clipping_overlay(clipping_label.clone(), held, *mode).show_at(ui, rect);
++                                        }
++                                        let marks = ColorSamplerMarks::new(samplers_label.clone(), samplers);
++                                        let marks = match carried {
++                                            Some(carried) => marks.carried(carried),
++                                            None => marks,
+                                         };
+-                                        Text::new(text).role(TypeRole::Caption).show(ui);
++                                        marks.show_at(ui, rect);
++                                    };
++                                    let canvas = FullWindowCanvas::new(Bind::bound(&mut view), raster).navigation(navigation).controls(controls);
++                                    let canvas = canvas.checkerboard(checker);
++                                    let out = ui
++                                        .scope_builder(UiBuilder::new().id_salt("raw-after").max_rect(second), |ui| match tool {
++                                            RawTool::Hand => canvas.show(ui),
++                                            RawTool::Zoom => {
++                                                let zoom = w.zoom_tool.get_or_insert_with(|| ZoomTool::new(navigation));
++                                                zoom.options = navigation;
++                                                canvas.tool(zoom).show(ui)
++                                            }
++                                            RawTool::Sampler => {
++                                                let mut pass = w.sampler_tool.pass(&w.samplers, size);
++                                                canvas.tool(&mut pass).show(ui)
++                                            }
++                                        })
++                                        .inner;
++                                    canvas_id = Some(out.response.id);
++                                    hover = out.hover.or(before_hover).map(|point| [point.x, point.y]);
++                                    if let Some(own) = lead {
++                                        view = own;
++                                        ui.ctx().request_repaint();
++                                    }
++                                    if grid_shown {
++                                        camera::grid_lines(ui.painter(), &view, second);
+                                     }
++                                    camera::half_names(ui, area, compare);
+                                 });
+-                            }
+-                            let samplers = &w.samplers;
+-                            let clipping_label = words.clipping.clone();
+-                            let samplers_label = words.samplers.clone();
+-                            // The mask the source hands out is held for the pass; the overlay borrows it.
+-                            let clipping = mode.and_then(|mode| preview::clipping_state(source, mode).map(|held| (held, mode)));
+-                            let controls = move |ui: &mut Ui, rect: egui::Rect| {
+-                                if let Some((held, mode)) = &clipping {
+-                                    preview::clipping_overlay(clipping_label.clone(), held, *mode).show_at(ui, rect);
+-                                }
+-                                let marks = ColorSamplerMarks::new(samplers_label.clone(), samplers);
+-                                let marks = match carried {
+-                                    Some(carried) => marks.carried(carried),
+-                                    None => marks,
+-                                };
+-                                marks.show_at(ui, rect);
+-                            };
+-                            let canvas = FullWindowCanvas::new(Bind::bound(&mut view), raster).navigation(navigation).controls(controls);
+-                            let canvas = match checkerboard {
+-                                Some(checker) => canvas.checkerboard(checker),
+-                                None => canvas,
+-                            };
+-                            if grid_on {
+-                                let out = grid::grid_view(ui, &items, &order, current.get(), &mut selected.borrow_mut(), &mut browse.borrow_mut());
+-                                if let Some(index) = out.picked {
+-                                    current.set(index);
+-                                }
+-                                if out.rated.is_some() {
+-                                    *rated.borrow_mut() = out.rated;
+-                                }
+-                                return;
+-                            }
+-                            let out = match tool {
+-                                RawTool::Hand => canvas.show(ui),
+-                                RawTool::Zoom => {
+-                                    let zoom = w.zoom_tool.get_or_insert_with(|| ZoomTool::new(navigation));
+-                                    zoom.options = navigation;
+-                                    canvas.tool(zoom).show(ui)
+-                                }
+-                                RawTool::Sampler => {
+-                                    let mut pass = w.sampler_tool.pass(&w.samplers, size);
+-                                    canvas.tool(&mut pass).show(ui)
+-                                }
+-                            };
+-                            canvas_id = Some(out.response.id);
+-                            hover = out.hover.map(|point| [point.x, point.y]);
++                            })
+                         });
+                     });
+-                });
+-                w.view = view;
+-                w.canvas = canvas_id;
+-                w.hover = hover;
+-                w.take_sampler_events();
+-                w.browse = Some(browse.into_inner());
+-                w.selected = selected.into_inner();
+-                let picked = current.get();
+-                if picked != w.current && picked < w.filmstrip.len() {
+-                    actions.borrow_mut().push(Action::Show(picked));
+-                }
+-                if let Some(mark) = star_mark.get() {
+-                    actions.borrow_mut().push(Action::Mark(mark));
+-                }
+-                if let Some((keys, stars)) = rated.into_inner() {
+-                    actions.borrow_mut().push(Action::Rate(keys, stars));
+-                }
++                    w.view = view;
++                    w.canvas = canvas_id;
++                    w.hover = hover;
++                    w.take_sampler_events();
++                    w.browse = Some(browse.into_inner());
++                    w.selected = selected.into_inner();
++                    let picked = current.get();
++                    if picked != w.current && picked < w.filmstrip.len() {
++                        actions.borrow_mut().push(Action::Show(picked));
++                    }
++                    if let Some(mark) = star_mark.get() {
++                        actions.borrow_mut().push(Action::Mark(mark));
++                    }
++                    if let Some((keys, stars)) = rated.into_inner() {
++                        actions.borrow_mut().push(Action::Rate(keys, stars));
++                    }
+ 
+-                // The floating scope is a child dialog of the workspace; it shows the same state the strip does.
+-                if w.floating {
+-                    let settings = w.settings.clone();
+-                    let (before, at, has_selection) = (w.before, w.hover, source.has_selection());
+-                    let mut floating = w.floating;
+-                    if let Some(state) = w.scope.as_mut() {
+-                        let region = state.settings.selected_region;
+-                        let mut out = None;
+-                        source.scope(before, region, at, &mut |frame| {
+-                            out = Some(
+-                                RawFloatingScope::new(&mut *state, frame.as_ref(), Bind::bound(&mut floating), Bind::given(settings.clone()))
+-                                    .has_selection(has_selection)
+-                                    .show(ui),
+-                            );
+-                        });
+-                        if let Some(float) = out {
+-                            actions.borrow_mut().extend(float.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
++                    // The floating scope is a child dialog of the workspace; it shows the same state the strip does.
++                    if w.floating {
++                        let settings = w.settings.clone();
++                        let (before, at, has_selection) = (w.before, w.hover, source.has_selection());
++                        let mut floating = w.floating;
++                        if let Some(state) = w.scope.as_mut() {
++                            let region = state.settings.selected_region;
++                            let mut out = None;
++                            source.scope(before, region, at, &mut |frame| {
++                                out = Some(
++                                    RawFloatingScope::new(&mut *state, frame.as_ref(), Bind::bound(&mut floating), Bind::given(settings.clone()))
++                                        .has_selection(has_selection)
++                                        .show(ui),
++                                );
++                            });
++                            if let Some(float) = out {
++                                actions.borrow_mut().extend(float.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
++                            }
+                         }
++                        w.floating = floating;
+                     }
+-                    w.floating = floating;
+-                }
+ 
+-                // The Synchronize or Copy Edit Settings window, over the workspace.
+-                let source_settings = w.settings.clone();
+-                let source_defaults = w.default_of(w.current);
+-                if let Some(picking) = w.picking.as_mut() {
+-                    match sync::show_picker(ui, picking, (&source_settings, &source_defaults), &words, &common) {
+-                        Some(sync::Picked::Accept(fields)) => {
+-                            actions.borrow_mut().push(Action::Picked(picking.purpose, fields));
+-                            w.picking = None;
++                    // The Synchronize or Copy Edit Settings window, over the workspace.
++                    let source_settings = w.settings.clone();
++                    let source_defaults = w.default_of(w.current);
++                    if let Some(picking) = w.picking.as_mut() {
++                        match sync::show_picker(ui, picking, (&source_settings, &source_defaults), &words, &common) {
++                            Some(sync::Picked::Accept(fields)) => {
++                                actions.borrow_mut().push(Action::Picked(picking.purpose, fields));
++                                w.picking = None;
++                            }
++                            Some(sync::Picked::Cancel) => w.picking = None,
++                            None => {}
+                         }
+-                        Some(sync::Picked::Cancel) => w.picking = None,
+-                        None => {}
+                     }
+-                }
+ 
+-                // The Save Options window, over the workspace.
+-                let first = w.targets().first().and_then(|index| w.save_inputs.get(*index)).cloned();
+-                let formats = w.save_formats.clone();
+-                if let Some(window) = w.saving.as_mut() {
+-                    let view = save_images::SaveView { formats: &formats, first: first.as_ref(), running: w.save_progress.is_some() };
+-                    match save_images::show_window(ui, window, &view, &save_words, &common) {
+-                        Some(save_images::SaveOutcome::Save(options)) => {
+-                            actions.borrow_mut().push(Action::Saved(options));
+-                            w.saving = None;
++                    // The Save Options window, over the workspace.
++                    let first = w.targets().first().and_then(|index| w.save_inputs.get(*index)).cloned();
++                    let formats = w.save_formats.clone();
++                    if let Some(window) = w.saving.as_mut() {
++                        let view = save_images::SaveView { formats: &formats, first: first.as_ref(), running: w.save_progress.is_some() };
++                        match save_images::show_window(ui, window, &view, &save_words, &common) {
++                            Some(save_images::SaveOutcome::Save(options)) => {
++                                actions.borrow_mut().push(Action::Saved(options));
++                                w.saving = None;
++                            }
++                            Some(save_images::SaveOutcome::Cancel) => w.saving = None,
++                            Some(save_images::SaveOutcome::ChooseFolder) => w.queued.push(RawDevelopEvent::ChooseSaveFolder),
++                            None => {}
+                         }
+-                        Some(save_images::SaveOutcome::Cancel) => w.saving = None,
+-                        Some(save_images::SaveOutcome::ChooseFolder) => w.queued.push(RawDevelopEvent::ChooseSaveFolder),
+-                        None => {}
+                     }
+-                }
+-            });
++                })
++        });
+ 
+         let output = shown.output;
+         let mut events = std::mem::take(&mut self.queued);
+@@ -1595,6 +1612,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+                 Action::Save(command) => self.run_save(&ctx, command),
+                 Action::Saved(options) => self.start_save(&ctx, options, true),
+                 Action::StopSaving => events.push(RawDevelopEvent::StopSaving),
++                Action::SaveSettings => events.push(RawDevelopEvent::SaveSettings),
++                Action::LoadSettings => events.push(RawDevelopEvent::LoadSettings),
+                 Action::Mark(mark) => {
+                     let targets = self.targets();
+                     self.mark(mark, &targets);
+@@ -1609,11 +1628,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+         self.announce_selection(&ctx, &words);
+ 
+         let footer = output.picked.and_then(|index| kinds.get(index)).copied();
+-        match footer {
+-            Some(Footer::Save) => events.push(RawDevelopEvent::SaveSettings),
+-            Some(Footer::Load) => events.push(RawDevelopEvent::LoadSettings),
+-            _ => {}
+-        }
+         let finish = match footer {
+             Some(Footer::Finish(finish)) => finish,
+             _ => self.target.accept(),
+diff --git a/crates/imaging/src/ui/raw_develop/sync.rs b/crates/imaging/src/ui/raw_develop/sync.rs
+index 616e26f393..fcd5e2318f 100644
+--- a/crates/imaging/src/ui/raw_develop/sync.rs
++++ b/crates/imaging/src/ui/raw_develop/sync.rs
+@@ -7,17 +7,16 @@
+ 
+ use std::collections::BTreeSet;
+ 
+-use craft_behavior::{IconId, Mixed};
++use craft_behavior::Mixed;
+ use craft_develop_model::SettingsGroup;
+ use craft_theme::TypeRole;
+-use craft_ui::buttons::IconButton;
+ use craft_ui::choice::Checkbox;
+-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
++use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+ use craft_ui::controls::disclosure::Disclosure;
+ use craft_ui::dialog::Dialog;
+ use craft_ui::display::{Divider, Text};
+ use craft_ui::layout_components::{Row, Stack};
+-use craft_ui::menu::{Menu, MenuItem};
++use craft_ui::menu::MenuItem;
+ use craft_ui::pickers::Select;
+ use craft_ui::runtime::env::Label;
+ use craft_ui::runtime::overlay::CloseReason;
+@@ -356,7 +355,7 @@ const MENU: &[Option<RawDevelopCommands>] = &[
+ ];
+ 
+ /// The settings menu's rows: each fires its command, which shows its label, key and enabled state.
+-fn menu_rows(ui: &mut Ui) {
++pub(super) fn menu_rows(ui: &mut Ui) {
+     for row in MENU {
+         match row {
+             Some(command) => {
+@@ -369,16 +368,6 @@ fn menu_rows(ui: &mut Ui) {
+     }
+ }
+ 
+-/// The "…" button, More image settings, and the settings menu it opens.
+-pub(super) fn settings_button(ui: &mut Ui, words: &RawDevelopWords) {
+-    let button = IconButton::new(IconId::new("more"))
+-        .label(words.more_settings.clone())
+-        .tooltip(words.more_settings.clone())
+-        .id_salt("settings-menu")
+-        .show(ui);
+-    Menu::new(words.more_settings.clone()).opened_by(&button, Trigger::Press).show(ui, |ui, _| menu_rows(ui));
+-}
+-
+ /// The settings rows of the filmstrip's right-click menu, in the reference application's order: the copy rows, then
+ /// Sync Settings.
+ pub(super) fn strip_rows(ui: &mut Ui) {
+diff --git a/crates/imaging/src/ui/raw_develop/theme.json b/crates/imaging/src/ui/raw_develop/theme.json
+new file mode 100644
+index 0000000000..7214dc51bf
+--- /dev/null
++++ b/crates/imaging/src/ui/raw_develop/theme.json
+@@ -0,0 +1,65 @@
++{
++  "schema": "craft-design-theme",
++  "schema_version": 1,
++  "id": "user.ps-raw",
++  "name": "PS Raw",
++  "version": 1,
++  "description": "The RAW Develop window in lighter greys than the workspace.",
++  "variants": "dark",
++  "contrast_intent": "standard",
++  "seeds": {
++    "neutral": "#323232",
++    "accent": "#1473e6",
++    "status": {
++      "good": "#4e9a2e",
++      "warn": "#e8b046",
++      "bad": "#ec5b62",
++      "info": "#1473e6"
++    }
++  },
++  "shape": {
++    "radius": {
++      "control": 3,
++      "surface": 3,
++      "window": 4,
++      "panel": 0,
++      "button": 2,
++      "pill": 2
++    },
++    "edge": "flat",
++    "knob": "round",
++    "wells": "square"
++  },
++  "dark": {
++    "surface.chrome": "#323232",
++    "surface.background": "#323232",
++    "surface.panel": "#323232",
++    "surface.raised": "#2b2b2b",
++    "surface.sunken": "#292929",
++    "surface.canvas": "#1a1a1a",
++    "text.normal": "#e1e1e1",
++    "text.muted": "#adadad",
++    "text.faint": "#878787",
++    "text.on_selected": "#e1e1e1",
++    "line.border": "#131313",
++    "line.divider": "#131313",
++    "line.control_edge": "#474747",
++    "line.focus": "#4b9cf5",
++    "accent.border": "#1473e6",
++    "accent.soft": "#1f3a5c",
++    "accent.text": "#e1e1e1",
++    "state.hover": "#3d3d3d",
++    "state.pressed": "#474747",
++    "state.selected": "#505050",
++    "state.text_selection": "#1473e6",
++    "state.text_selection_ink": "#ffffff",
++    "overlay.line": "#3a8dff",
++    "overlay.guide": "#4affff",
++    "caption.close_hover": "#c42b1c",
++    "caption.close_text": "#ffffff",
++    "accent.solid": "#1473e6",
++    "text.on_accent": "#ffffff",
++    "accent.strong": "#1473e6",
++    "text.on_strong": "#ffffff"
++  }
++}
 diff --git a/crates/layers/src/ui/panel/row.rs b/crates/layers/src/ui/panel/row.rs
 index da793813f3..bb1891c52a 100644
 --- a/crates/layers/src/ui/panel/row.rs
@@ -38,6 +2435,58 @@ index da793813f3..bb1891c52a 100644
      // A guide or a spine shows its glyph where a thumbnail would be, like a row that asks for no thumbnail.
      let glyph_only = !info.thumbnail || matches!(info.kind, LayerKind::Guide | LayerKind::Spine);
      let fit = if tiled { cx.tree.thumb_aspect(&LayerThumb::pixels(id.clone(), contents)) } else { None };
+diff --git a/crates/ui-canvas/src/canvas/full_window.rs b/crates/ui-canvas/src/canvas/full_window.rs
+index ac358f8cf3..3cd4e02e9d 100644
+--- a/crates/ui-canvas/src/canvas/full_window.rs
++++ b/crates/ui-canvas/src/canvas/full_window.rs
+@@ -86,6 +86,7 @@ pub struct FullWindowDialog<'a> {
+     #[prop(boxed = "FnMut(&FooterButton, &mut BodyCx<'_>) + 'a", name = "on_pick")]
+     on_pick: Option<OnPickFn<'a>>,
+     buttons: Vec<FooterButton>,
++    bar: Option<SidesFn<'a>>,
+     sides: Option<SidesFn<'a>>,
+     side_footer: SideFooter<'a>,
+     /// Whether the title row has a close action.
+@@ -116,6 +117,7 @@ impl<'a> FullWindowDialog<'a> {
+             settle: None,
+             on_pick: None,
+             buttons: Vec::new(),
++            bar: None,
+             sides: None,
+             side_footer: SideFooter::bottom(),
+             closable: false,
+@@ -137,6 +139,20 @@ impl<'a> FullWindowDialog<'a> {
+         self
+     }
+ 
++    /// Resolves the dialog, everything it shows and every layer opened from it through `scope`.
++    #[must_use]
++    pub fn theme(mut self, scope: crate::runtime::env::ThemeScope) -> Self {
++        self.props = self.props.theme(scope);
++        self
++    }
++
++    /// A bar of the host's own in place of the title row; the dialog keeps its title as its name.
++    #[must_use]
++    pub fn bar(mut self, content: impl FnMut(&mut Ui, &mut BodyCx<'_>) + 'a) -> Self {
++        self.bar = Some(Box::new(content));
++        self
++    }
++
+     /// Who gets Enter: the dialog's submit, or the body.
+     #[must_use]
+     pub fn enter(mut self, rule: EnterRule) -> Self {
+@@ -284,6 +300,10 @@ impl Container for FullWindowDialog<'_> {
+         if self.props.outer_edit {
+             outer::keep(ui.ctx(), cx);
+         }
++        if let Some(bar) = self.bar.as_mut() {
++            bar(ui, cx);
++            return;
++        }
+         // The dialog covers the window's top, where macOS draws the traffic lights over the content: the title row
+         // starts clear of them, as the shell's title bar does.
+         let mut room = ui.available_rect_before_wrap();
 diff --git a/crates/ui-contract/src/runtime/cursor.rs b/crates/ui-contract/src/runtime/cursor.rs
 index 71c6bc831b..a6812c1d24 100644
 --- a/crates/ui-contract/src/runtime/cursor.rs
@@ -124,6 +2573,18 @@ index 4eceb74b99..377c267ae0 100644
      };
      let radius = match kind {
          K::Background | K::Canvas | K::Chrome | K::Scrim | K::Brand | K::ToolPalette => 0.0,
+diff --git a/crates/ui-panels/src/sections/footer.rs b/crates/ui-panels/src/sections/footer.rs
+index 723ab648e3..75ce7ad3f7 100644
+--- a/crates/ui-panels/src/sections/footer.rs
++++ b/crates/ui-panels/src/sections/footer.rs
+@@ -1053,6 +1053,7 @@ impl FooterBar {
+                         let button = &buttons[at];
+                         let variant = match button.role {
+                             DialogRole::Accept if look == DialogButtonLook::Pill => crate::buttons::PILL_ACCEPT,
++                            DialogRole::Accept if look == DialogButtonLook::Quiet => crate::buttons::PILL_OUTLINE,
+                             DialogRole::Accept if footer_look != DialogFooterLook::Start || button.accented => Variant::PRIMARY,
+                             DialogRole::Destructive => Variant::DANGER,
+                             // Production shows Cancel and Don't Save as plain text beside the accented answer.
 diff --git a/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs b/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs
 index d06effe72b..5caba183df 100644
 --- a/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs
