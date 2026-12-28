@@ -2539,7 +2539,7 @@ index 69465528a0..8bceacbd5e 100644
      }
  
 diff --git a/crates/layers/src/ui/filter/mod.rs b/crates/layers/src/ui/filter/mod.rs
-index aae55c5c79..6a3fe286ad 100644
+index aae55c5c79..28fc280682 100644
 --- a/crates/layers/src/ui/filter/mod.rs
 +++ b/crates/layers/src/ui/filter/mod.rs
 @@ -19,12 +19,12 @@ use craft_ui::layout_components::Row;
@@ -2630,7 +2630,7 @@ index aae55c5c79..6a3fe286ad 100644
 +/// is down while the filter is turned off. Returns whether it was pressed.
 +fn filter_switch(ui: &mut Ui, on: bool, off: bool, name: &Label) -> bool {
 +    let (rect, response) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::click());
-+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, name.as_str()));
++    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CheckBox, true, on, name.as_str()));
 +    let colors = Env::of(ui);
 +    let colors = &colors.tokens.tokens().color;
 +    let solid = |color: craft_theme::Rgba| Color32::from(craft_theme::Srgba::from(color));
