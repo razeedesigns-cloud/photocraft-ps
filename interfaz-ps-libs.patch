@@ -13,7 +13,7 @@ index db5f1c8ee3..0e24416e12 100644
              ring_max: tokens.size.control.md,
 diff --git a/crates/imaging/src/ui/raw_develop/camera.rs b/crates/imaging/src/ui/raw_develop/camera.rs
 new file mode 100644
-index 0000000000..41477fe919
+index 0000000000..ea1ad6ce99
 --- /dev/null
 +++ b/crates/imaging/src/ui/raw_develop/camera.rs
 @@ -0,0 +1,1180 @@
@@ -27,7 +27,7 @@ index 0000000000..41477fe919
 +use craft_behavior::{CancelReason, EditEvent, EditEvents, GestureId, IconId, Mixed, NumberCodec};
 +use craft_ui::buttons::IconButton;
 +use craft_ui::canvas::ViewCommands;
-+use craft_ui::contract::{Bind, Entry, Props as _, Scroll, Show as _, ShowContainer as _, Trigger, clicked};
++use craft_ui::contract::{Bind, Entry, Props as _, Scroll, Show as _, ShowContainer as _, Trigger};
 +use craft_ui::dialog::FullWindowView;
 +use craft_ui::display::Divider;
 +use craft_ui::layout_components::Stack;
@@ -276,10 +276,10 @@ index 0000000000..41477fe919
 +    Menu::new(words.more_settings.clone()).opened_by(&gear, Trigger::Press).show(ui, |ui, _| {
 +        sync::menu_rows(ui);
 +        Divider::horizontal().show(ui);
-+        if clicked(&MenuItem::new(words.load_settings.clone()).show(ui)) {
++        if MenuItem::new(words.load_settings.clone()).show(ui).ran {
 +            asked = Some(Title::LoadSettings);
 +        }
-+        if clicked(&MenuItem::new(words.save_settings.clone()).show(ui)) {
++        if MenuItem::new(words.save_settings.clone()).show(ui).ran {
 +            asked = Some(Title::SaveSettings);
 +        }
 +    });
@@ -390,7 +390,7 @@ index 0000000000..41477fe919
 +    let button = IconButton::new(IconId::new("chevron_down")).label("Zoom").id_salt("raw-zoom-list").show_at(ui, list);
 +    Menu::new("Zoom").opened_by(&button, Trigger::Press).show(ui, |ui, _| {
 +        for percent in [25.0, 33.3, 50.0, 66.7, 100.0, 200.0, 300.0, 400.0, 800.0] {
-+            if clicked(&MenuItem::new(Label::from(format!("{percent}%"))).show(ui)) {
++            if MenuItem::new(Label::from(format!("{percent}%"))).show(ui).ran {
 +                view.set_device_zoom(percent / 100.0);
 +            }
 +        }
@@ -1384,7 +1384,7 @@ index 036679fa1f..bf3918b298 100644
      Wheel { word: |w| &w.wheel_midtones, get: |s| &s.grade_midtones, get_mut: |s| &mut s.grade_midtones },
      Wheel { word: |w| &w.wheel_highlights, get: |s| &s.grade_highlights, get_mut: |s| &mut s.grade_highlights },
 diff --git a/crates/imaging/src/ui/raw_develop/mod.rs b/crates/imaging/src/ui/raw_develop/mod.rs
-index d528e75d36..b2bc76ef25 100644
+index d528e75d36..dc65bb5d79 100644
 --- a/crates/imaging/src/ui/raw_develop/mod.rs
 +++ b/crates/imaging/src/ui/raw_develop/mod.rs
 @@ -14,6 +14,7 @@
@@ -1501,7 +1501,7 @@ index d528e75d36..b2bc76ef25 100644
              coalesce: preview::Coalesce::default(),
              queued: Vec::new(),
              requested: None,
-@@ -1187,397 +1192,409 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1187,397 +1192,407 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
          if self.target == RawTarget::OpenRaw {
              plan.push((Footer::Finish(RawFinish::Done), finishing(FooterButton::new(words.done.clone(), DialogRole::Other))));
          }
@@ -1571,6 +1571,10 @@ index d528e75d36..b2bc76ef25 100644
 -                                .show(ui)
 -                        });
 -                        actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
+-                    }
+-                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
+-                    if let Some(demosaic) = demosaic {
+-                        panel = panel.demosaic(demosaic);
 +        let set_look = |overrides: &mut craft_ui::runtime::env::Overrides| {
 +            overrides.values.set(DialogButtonLook::Quiet);
 +        };
@@ -1597,26 +1601,19 @@ index d528e75d36..b2bc76ef25 100644
 +                        w.end_gesture(&ctx, CancelReason::UndoDuringGesture);
 +                        actions.borrow_mut().push(Action::Step(step));
                      }
--                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
--                    if let Some(demosaic) = demosaic {
--                        panel = panel.demosaic(demosaic);
-+                    for (command, enabled) in &settings_states {
-+                        cx.publish(*command, CommandState::new().enabled(*enabled));
-                     }
 -                    let out = panel.show(ui);
 -                    let mut queued = actions.borrow_mut();
 -                    queued.extend(out.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
 -                    if out.auto {
 -                        queued.push(Action::Auto);
-+                    let mut view = w.view;
-+                    while let Some((command, _)) = cx.take_command::<ViewCommands>() {
-+                        view.apply(command);
++                    for (command, enabled) in &settings_states {
++                        cx.publish(*command, CommandState::new().enabled(*enabled));
                      }
 -                    if let Some(next) = out.demosaic {
 -                        queued.push(Action::Demosaic(next));
-+                    w.view = view;
-+                    for (command, state) in w.command_states() {
-+                        cx.publish(command, state);
++                    let mut view = w.view;
++                    while let Some((command, _)) = cx.take_command::<ViewCommands>() {
++                        view.apply(command);
                      }
 -                    w.floating = floating;
 -                });
@@ -1645,7 +1642,10 @@ index d528e75d36..b2bc76ef25 100644
 -                            actions.borrow_mut().push(Action::Mark(mark));
 -                        }
 -                        w.run_browse(command);
--                    }
++                    w.view = view;
++                    for (command, state) in w.command_states() {
++                        cx.publish(command, state);
+                     }
 -                    match (command, fired.phase) {
 -                        (RawDevelopCommands::Before, FirePhase::Press) => w.before = true,
 -                        (RawDevelopCommands::Before, FirePhase::Release) => w.before = false,
@@ -1660,6 +1660,13 @@ index d528e75d36..b2bc76ef25 100644
 -                        (RawDevelopCommands::Zoom, FirePhase::Press) => {
 -                            w.end_gesture(&ctx, CancelReason::Removed);
 -                            w.tool = RawTool::Zoom;
+-                        }
+-                        (RawDevelopCommands::SelectAll, FirePhase::Press) if w.filmstrip.len() > 1 => {
+-                            let all: Vec<usize> = (0..w.filmstrip.len()).collect();
+-                            let _ = w.select(&all);
+-                        }
+-                        (command, FirePhase::Press) if SETTINGS_FIELDS.iter().any(|(_, settings)| *settings == command) => {
+-                            actions.borrow_mut().push(Action::Settings(command));
 +                    while let Some((command, fired)) = cx.take_command::<RawDevelopCommands>() {
 +                        if fired.phase == FirePhase::Press {
 +                            if let Some(mark) = RawDevelopWorkspace::mark_of(command) {
@@ -1667,9 +1674,8 @@ index d528e75d36..b2bc76ef25 100644
 +                            }
 +                            w.run_browse(command);
                          }
--                        (RawDevelopCommands::SelectAll, FirePhase::Press) if w.filmstrip.len() > 1 => {
--                            let all: Vec<usize> = (0..w.filmstrip.len()).collect();
--                            let _ = w.select(&all);
+-                        (command, FirePhase::Press) if SAVE_COMMANDS.contains(&command) => {
+-                            actions.borrow_mut().push(Action::Save(command));
 +                        match (command, fired.phase) {
 +                            (RawDevelopCommands::Before, FirePhase::Press) => w.before = true,
 +                            (RawDevelopCommands::Before, FirePhase::Release) => w.before = false,
@@ -1698,84 +1704,9 @@ index d528e75d36..b2bc76ef25 100644
 +                            }
 +                            _ => {}
                          }
--                        (command, FirePhase::Press) if SETTINGS_FIELDS.iter().any(|(_, settings)| *settings == command) => {
--                            actions.borrow_mut().push(Action::Settings(command));
-+                    }
-+
-+                    // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
-+                    // A develop still running for older settings runs on and shows; the newest settings' job is submitted
-+                    // beside it, and the source decides whether it waits (`Coalesce`).
-+                    let (visible, zoom) = w.visible();
-+                    let key: preview::PreviewKey = (revision, settings_hash_key, format!("{visible:?}"), zoom.to_bits());
-+                    let request = RawPreviewRequest::new(revision, developed.clone(), w.demosaic, visible, zoom);
-+                    let status = cx.pending(key.clone(), || source.develop(&request)).clone();
-+                    let kept_loading = match w.coalesce.kept(&key) {
-+                        Some((kept, kept_request)) => {
-+                            let kept_status = cx.pending(kept, || source.develop(&kept_request)).clone();
-+                            matches!(kept_status, Pending::Loading { .. })
-                         }
--                        (command, FirePhase::Press) if SAVE_COMMANDS.contains(&command) => {
--                            actions.borrow_mut().push(Action::Save(command));
-+                        None => false,
-+                    };
-+                    w.coalesce.settle(&key, &request, matches!(status, Pending::Loading { .. }), kept_loading);
-+                    // Only a message is worth a place in the zoom bar; the develop's time and backend are the inspector's.
-+                    let note: Option<Label> = w.status.clone().or_else(|| match &status {
-+                        Pending::Failed(error) => Some(Label::from(error.clone())),
-+                        _ => None,
-+                    });
-+
-+                    let raster: &dyn RasterSource = if w.before { source.before() } else { source.after() };
-+                    let state_settings = w.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();
-+                    let mode = state_settings.clipping_mode(w.diagnostic);
-+                    let mode = (mode != ClippingMode::None).then_some(mode);
-+                    let readouts = if w.samplers.points().is_empty() {
-+                        None
-+                    } else {
-+                        let rev = settings_hash(&[&revision.to_le_bytes(), &settings_hash_key.to_le_bytes()]);
-+                        Some(preview::sampler_readouts(&w.samplers, source, w.before, rev, state_settings.lab_readouts, &mut w.sampler_cache))
-+                    };
-+                    let carried = w.sampler_tool.carried();
-+                    let size = [w.size.width, w.size.height];
-+                    let navigation = w.navigation;
-+                    let tool = w.tool;
-+                    let show_strip = w.filmstrip.len() > 1;
-+                    let items = w.filmstrip.clone();
-+                    let browse = RefCell::new(w.browse.clone().unwrap_or_default());
-+                    let order = browse.borrow().order(&items);
-+                    let (vertical, grid_on) = {
-+                        let browse = browse.borrow();
-+                        (browse.orientation == StripOrientation::Vertical, show_strip && browse.grid)
-+                    };
-+                    let marks_on = w.target == RawTarget::OpenRaw && !items.is_empty();
-+                    let offers_save = !w.save_formats.is_empty();
-+                    let current = Cell::new(w.current);
-+                    let selected = RefCell::new(w.selected.clone());
-+                    let rated = RefCell::new(None::<(Vec<usize>, u8)>);
-+                    let star_mark = Cell::new(None::<Mark>);
-+                    let mut hover = None;
-+                    let mut canvas_id = None;
-+                    // The filmstrip and the bar under it: its tiles in the sort's order, the filter's ones only.
-+                    let strip = |ui: &mut Ui| {
-+                        let browse_now = browse.borrow().clone();
-+                        let mut at = current.get();
-+                        let mut selection = selected.borrow_mut();
-+                        let out = RawFilmstrip::new(&items, Bind::bound(&mut at))
-+                            .selected(&mut selection)
-+                            .order(&order)
-+                            .orientation(browse_now.orientation)
-+                            .shows(browse_now.show_names, browse_now.show_marks)
-+                            .save_rows(offers_save)
-+                            .show(ui);
-+                        current.set(at);
-+                        if let Some(found) = out.rated {
-+                            *rated.borrow_mut() = Some(found);
-                         }
 -                        _ => {}
--                    }
+                     }
 -                }
-+                        grid::browse_bar(ui, &words, &items, &mut browse.borrow_mut());
-+                    };
  
 -                // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
 -                // A develop still running for older settings runs on and shows; the newest settings' job is submitted
@@ -1789,12 +1720,7 @@ index d528e75d36..b2bc76ef25 100644
 -                        let kept_status = cx.pending(kept, || source.develop(&kept_request)).clone();
 -                        if let Pending::Ready(done) = &kept_status {
 -                            w.last_done = Some((done.timing, done.backend.clone()));
-+                    Stack::new().fill().command_scope(ScopeCommand::SCOPE).show(ui, |ui, scope_cx| {
-+                        while let Some((command, _)) = scope_cx.take_command::<ScopeCommand>() {
-+                            if let Some(state) = w.scope.as_mut() {
-+                                ScopePanel::run_command(state, command);
-+                            }
-                         }
+-                        }
 -                        matches!(kept_status, Pending::Loading { .. })
 -                    }
 -                    None => false,
@@ -1810,16 +1736,19 @@ index d528e75d36..b2bc76ef25 100644
 -                        match backend {
 -                            Some(backend) => {
 -                                Label::from(words.preview_ms_backend.fill(&[("n", milliseconds.as_str()), ("backend", backend.as_str())]))
-+                        let parts = camera::Parts::of(ui.available_rect_before_wrap());
-+                        if let Some(progress) = w.save_progress {
-+                            let room = parts.picture.with_min_y(parts.picture.bottom() - 40.0);
-+                            let stop = ui.scope_builder(UiBuilder::new().id_salt("raw-saving").max_rect(room), |ui| {
-+                                save_images::progress_row(ui, progress, &save_words)
-+                            });
-+                            if stop.inner {
-+                                actions.borrow_mut().push(Action::StopSaving);
-                             }
+-                            }
 -                            None => Label::from(words.preview_ms.fill(&[("n", milliseconds.as_str())])),
++                    // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
++                    // A develop still running for older settings runs on and shows; the newest settings' job is submitted
++                    // beside it, and the source decides whether it waits (`Coalesce`).
++                    let (visible, zoom) = w.visible();
++                    let key: preview::PreviewKey = (revision, settings_hash_key, format!("{visible:?}"), zoom.to_bits());
++                    let request = RawPreviewRequest::new(revision, developed.clone(), w.demosaic, visible, zoom);
++                    let status = cx.pending(key.clone(), || source.develop(&request)).clone();
++                    let kept_loading = match w.coalesce.kept(&key) {
++                        Some((kept, kept_request)) => {
++                            let kept_status = cx.pending(kept, || source.develop(&kept_request)).clone();
++                            matches!(kept_status, Pending::Loading { .. })
                          }
 -                    })
 -                });
@@ -1873,11 +1802,113 @@ index d528e75d36..b2bc76ef25 100644
 -                    }
 -                    grid::browse_bar(ui, &words, &items, &mut browse.borrow_mut());
 -                };
--
++                        None => false,
++                    };
++                    w.coalesce.settle(&key, &request, matches!(status, Pending::Loading { .. }), kept_loading);
++                    // Only a message is worth a place in the zoom bar; the develop's time and backend are the inspector's.
++                    let note: Option<Label> = w.status.clone().or_else(|| match &status {
++                        Pending::Failed(error) => Some(Label::from(error.clone())),
++                        _ => None,
++                    });
+ 
 -                Stack::new().fill().command_scope(ScopeCommand::SCOPE).show(ui, |ui, scope_cx| {
 -                    while let Some((command, _)) = scope_cx.take_command::<ScopeCommand>() {
 -                        if let Some(state) = w.scope.as_mut() {
 -                            ScopePanel::run_command(state, command);
++                    let raster: &dyn RasterSource = if w.before { source.before() } else { source.after() };
++                    let state_settings = w.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();
++                    let mode = state_settings.clipping_mode(w.diagnostic);
++                    let mode = (mode != ClippingMode::None).then_some(mode);
++                    let readouts = if w.samplers.points().is_empty() {
++                        None
++                    } else {
++                        let rev = settings_hash(&[&revision.to_le_bytes(), &settings_hash_key.to_le_bytes()]);
++                        Some(preview::sampler_readouts(&w.samplers, source, w.before, rev, state_settings.lab_readouts, &mut w.sampler_cache))
++                    };
++                    let carried = w.sampler_tool.carried();
++                    let size = [w.size.width, w.size.height];
++                    let navigation = w.navigation;
++                    let tool = w.tool;
++                    let show_strip = w.filmstrip.len() > 1;
++                    let items = w.filmstrip.clone();
++                    let browse = RefCell::new(w.browse.clone().unwrap_or_default());
++                    let order = browse.borrow().order(&items);
++                    let (vertical, grid_on) = {
++                        let browse = browse.borrow();
++                        (browse.orientation == StripOrientation::Vertical, show_strip && browse.grid)
++                    };
++                    let marks_on = w.target == RawTarget::OpenRaw && !items.is_empty();
++                    let offers_save = !w.save_formats.is_empty();
++                    let current = Cell::new(w.current);
++                    let selected = RefCell::new(w.selected.clone());
++                    let rated = RefCell::new(None::<(Vec<usize>, u8)>);
++                    let star_mark = Cell::new(None::<Mark>);
++                    let mut hover = None;
++                    let mut canvas_id = None;
++                    // The filmstrip and the bar under it: its tiles in the sort's order, the filter's ones only.
++                    let strip = |ui: &mut Ui| {
++                        let browse_now = browse.borrow().clone();
++                        let mut at = current.get();
++                        let mut selection = selected.borrow_mut();
++                        let out = RawFilmstrip::new(&items, Bind::bound(&mut at))
++                            .selected(&mut selection)
++                            .order(&order)
++                            .orientation(browse_now.orientation)
++                            .shows(browse_now.show_names, browse_now.show_marks)
++                            .save_rows(offers_save)
++                            .show(ui);
++                        current.set(at);
++                        if let Some(found) = out.rated {
++                            *rated.borrow_mut() = Some(found);
+                         }
+-                    }
+-                    Row::new().fill().show(ui, |ui, _| {
+-                        if show_strip && vertical {
+-                            Stack::new().show(ui, |ui, _| strip(ui));
++                        grid::browse_bar(ui, &words, &items, &mut browse.borrow_mut());
++                    };
++
++                    Stack::new().fill().command_scope(ScopeCommand::SCOPE).show(ui, |ui, scope_cx| {
++                        while let Some((command, _)) = scope_cx.take_command::<ScopeCommand>() {
++                            if let Some(state) = w.scope.as_mut() {
++                                ScopePanel::run_command(state, command);
++                            }
+                         }
+-                        let mut body = Stack::new().fill();
+-                        if marks_on || (show_strip && !vertical) {
+-                            body = body.footer(|ui, _| {
+-                                if marks_on
+-                                    && (!grid_on || order.contains(&current.get()))
+-                                    && let Some(item) = items.get(current.get())
+-                                {
+-                                    Row::new().fill_width().align(craft_ui::layout::RowAlign::Center).show(ui, |ui, _| {
+-                                        if let Some(mark) = grid::star_bar(ui, &words, item) {
+-                                            star_mark.set(Some(mark));
+-                                        }
+-                                    });
+-                                }
+-                                if show_strip && !vertical {
+-                                    strip(ui);
+-                                }
++                        let parts = camera::Parts::of(ui.available_rect_before_wrap());
++                        if let Some(progress) = w.save_progress {
++                            let room = parts.picture.with_min_y(parts.picture.bottom() - 40.0);
++                            let stop = ui.scope_builder(UiBuilder::new().id_salt("raw-saving").max_rect(room), |ui| {
++                                save_images::progress_row(ui, progress, &save_words)
+                             });
+-                        }
+-                        body.show(ui, |ui, _| {
+-                            let mut bar = FullWindowZoomBar::new(Bind::bound(&mut view)).progress(progress);
+-                            if let Some(note) = note.clone() {
+-                                bar = bar.note(note);
++                            if stop.inner {
++                                actions.borrow_mut().push(Action::StopSaving);
+                             }
+-                            bar.show(ui);
+-                            if show_strip && browse.borrow().filter_bar {
+-                                let mut held = browse.borrow_mut();
+-                                grid::filter_row(ui, &words, &items, &mut held.filter);
++                        }
 +                        // The histogram, the Edit column and the tools, at the end edge.
 +                        let settings = w.settings.clone();
 +                        let (before, at) = (w.before, w.hover);
@@ -1892,78 +1923,7 @@ index d528e75d36..b2bc76ef25 100644
 +                            queued.extend(out.edit.into_iter().map(|event| Action::Edit(Box::new(event))));
 +                            if out.auto {
 +                                queued.push(Action::Auto);
-+                            }
-+                            if let Some(next) = out.demosaic {
-+                                queued.push(Action::Demosaic(next));
-+                            }
-                         }
--                    }
--                    Row::new().fill().show(ui, |ui, _| {
--                        if show_strip && vertical {
--                            Stack::new().show(ui, |ui, _| strip(ui));
-+                        let now = match w.tool {
-+                            RawTool::Zoom => camera::Pick::Zoom,
-+                            RawTool::Hand => camera::Pick::Hand,
-+                            RawTool::Sampler => camera::Pick::Sampler,
-+                        };
-+                        if let Some(pick) = camera::tools(ui, &parts, &mut w.look, &words, now) {
-+                            w.end_gesture(&ctx, CancelReason::Removed);
-+                            w.tool = match pick {
-+                                camera::Pick::Zoom => RawTool::Zoom,
-+                                camera::Pick::Hand => RawTool::Hand,
-+                                camera::Pick::Sampler => RawTool::Sampler,
-+                            };
-                         }
--                        let mut body = Stack::new().fill();
--                        if marks_on || (show_strip && !vertical) {
--                            body = body.footer(|ui, _| {
--                                if marks_on
--                                    && (!grid_on || order.contains(&current.get()))
--                                    && let Some(item) = items.get(current.get())
--                                {
--                                    Row::new().fill_width().align(craft_ui::layout::RowAlign::Center).show(ui, |ui, _| {
--                                        if let Some(mark) = grid::star_bar(ui, &words, item) {
--                                            star_mark.set(Some(mark));
-+                        camera::zoom_bar(ui, parts.zoom, &mut view, &mut w.look, note.as_ref().map(Label::as_str));
-+                        let (compare, grid_shown) = (w.look.compare, w.look.grid);
-+                        let _ = ui.scope_builder(UiBuilder::new().id_salt("raw-picture").max_rect(parts.picture), |ui| {
-+                            Row::new().fill().show(ui, |ui, _| {
-+                                if show_strip && vertical {
-+                                    Stack::new().show(ui, |ui, _| strip(ui));
-+                                }
-+                                let mut body = Stack::new().fill();
-+                                if marks_on || (show_strip && !vertical) {
-+                                    body = body.footer(|ui, _| {
-+                                        if marks_on
-+                                            && (!grid_on || order.contains(&current.get()))
-+                                            && let Some(item) = items.get(current.get())
-+                                        {
-+                                            Row::new().fill_width().align(craft_ui::layout::RowAlign::Center).show(ui, |ui, _| {
-+                                                if let Some(mark) = grid::star_bar(ui, &words, item) {
-+                                                    star_mark.set(Some(mark));
-+                                                }
-+                                            });
-+                                        }
-+                                        if show_strip && !vertical {
-+                                            strip(ui);
-                                         }
-                                     });
-                                 }
--                                if show_strip && !vertical {
--                                    strip(ui);
--                                }
--                            });
--                        }
--                        body.show(ui, |ui, _| {
--                            let mut bar = FullWindowZoomBar::new(Bind::bound(&mut view)).progress(progress);
--                            if let Some(note) = note.clone() {
--                                bar = bar.note(note);
--                            }
--                            bar.show(ui);
--                            if show_strip && browse.borrow().filter_bar {
--                                let mut held = browse.borrow_mut();
--                                grid::filter_row(ui, &words, &items, &mut held.filter);
--                            }
+                             }
 -                            if let Some(readouts) = &readouts {
 -                                Row::new().show(ui, |ui, _| {
 -                                    for readout in readouts.iter() {
@@ -1980,6 +1940,88 @@ index d528e75d36..b2bc76ef25 100644
 -                                                ("g", readout.rgb[1].to_string().as_str()),
 -                                                ("b", readout.rgb[2].to_string().as_str()),
 -                                            ])),
+-                                        };
+-                                        Text::new(text).role(TypeRole::Caption).show(ui);
+-                                    }
+-                                });
++                            if let Some(next) = out.demosaic {
++                                queued.push(Action::Demosaic(next));
+                             }
+-                            let samplers = &w.samplers;
+-                            let clipping_label = words.clipping.clone();
+-                            let samplers_label = words.samplers.clone();
+-                            // The mask the source hands out is held for the pass; the overlay borrows it.
+-                            let clipping = mode.and_then(|mode| preview::clipping_state(source, mode).map(|held| (held, mode)));
+-                            let controls = move |ui: &mut Ui, rect: egui::Rect| {
+-                                if let Some((held, mode)) = &clipping {
+-                                    preview::clipping_overlay(clipping_label.clone(), held, *mode).show_at(ui, rect);
+-                                }
+-                                let marks = ColorSamplerMarks::new(samplers_label.clone(), samplers);
+-                                let marks = match carried {
+-                                    Some(carried) => marks.carried(carried),
+-                                    None => marks,
+-                                };
+-                                marks.show_at(ui, rect);
+-                            };
+-                            let canvas = FullWindowCanvas::new(Bind::bound(&mut view), raster).navigation(navigation).controls(controls);
+-                            let canvas = match checkerboard {
+-                                Some(checker) => canvas.checkerboard(checker),
+-                                None => canvas,
++                        }
++                        let now = match w.tool {
++                            RawTool::Zoom => camera::Pick::Zoom,
++                            RawTool::Hand => camera::Pick::Hand,
++                            RawTool::Sampler => camera::Pick::Sampler,
++                        };
++                        if let Some(pick) = camera::tools(ui, &parts, &mut w.look, &words, now) {
++                            w.end_gesture(&ctx, CancelReason::Removed);
++                            w.tool = match pick {
++                                camera::Pick::Zoom => RawTool::Zoom,
++                                camera::Pick::Hand => RawTool::Hand,
++                                camera::Pick::Sampler => RawTool::Sampler,
+                             };
+-                            if grid_on {
+-                                let out = grid::grid_view(ui, &items, &order, current.get(), &mut selected.borrow_mut(), &mut browse.borrow_mut());
+-                                if let Some(index) = out.picked {
+-                                    current.set(index);
+-                                }
+-                                if out.rated.is_some() {
+-                                    *rated.borrow_mut() = out.rated;
++                        }
++                        camera::zoom_bar(ui, parts.zoom, &mut view, &mut w.look, note.as_ref().map(Label::as_str));
++                        let (compare, grid_shown) = (w.look.compare, w.look.grid);
++                        let _ = ui.scope_builder(UiBuilder::new().id_salt("raw-picture").max_rect(parts.picture), |ui| {
++                            Row::new().fill().show(ui, |ui, _| {
++                                if show_strip && vertical {
++                                    Stack::new().show(ui, |ui, _| strip(ui));
+                                 }
+-                                return;
+-                            }
+-                            let out = match tool {
+-                                RawTool::Hand => canvas.show(ui),
+-                                RawTool::Zoom => {
+-                                    let zoom = w.zoom_tool.get_or_insert_with(|| ZoomTool::new(navigation));
+-                                    zoom.options = navigation;
+-                                    canvas.tool(zoom).show(ui)
++                                let mut body = Stack::new().fill();
++                                if marks_on || (show_strip && !vertical) {
++                                    body = body.footer(|ui, _| {
++                                        if marks_on
++                                            && (!grid_on || order.contains(&current.get()))
++                                            && let Some(item) = items.get(current.get())
++                                        {
++                                            Row::new().fill_width().align(craft_ui::layout::RowAlign::Center).show(ui, |ui, _| {
++                                                if let Some(mark) = grid::star_bar(ui, &words, item) {
++                                                    star_mark.set(Some(mark));
++                                                }
++                                            });
++                                        }
++                                        if show_strip && !vertical {
++                                            strip(ui);
++                                        }
++                                    });
+                                 }
+-                                RawTool::Sampler => {
 +                                body.show(ui, |ui, _| {
 +                                    if show_strip && browse.borrow().filter_bar {
 +                                        let mut held = browse.borrow_mut();
@@ -2039,6 +2081,12 @@ index d528e75d36..b2bc76ef25 100644
 +                                        before_hover = shown.inner.hover;
 +                                    }
 +                                    let samplers = &w.samplers;
+                                     let mut pass = w.sampler_tool.pass(&w.samplers, size);
+-                                    canvas.tool(&mut pass).show(ui)
+-                                }
+-                            };
+-                            canvas_id = Some(out.response.id);
+-                            hover = out.hover.map(|point| [point.x, point.y]);
 +                                    let clipping_label = words.clipping.clone();
 +                                    let samplers_label = words.samplers.clone();
 +                                    // The mask the source hands out is held for the pass; the overlay borrows it.
@@ -2051,8 +2099,7 @@ index d528e75d36..b2bc76ef25 100644
 +                                        let marks = match carried {
 +                                            Some(carried) => marks.carried(carried),
 +                                            None => marks,
-                                         };
--                                        Text::new(text).role(TypeRole::Caption).show(ui);
++                                        };
 +                                        marks.show_at(ui, rect);
 +                                    };
 +                                    let canvas = FullWindowCanvas::new(Bind::bound(&mut view), raster).navigation(navigation).controls(controls);
@@ -2065,10 +2112,7 @@ index d528e75d36..b2bc76ef25 100644
 +                                                zoom.options = navigation;
 +                                                canvas.tool(zoom).show(ui)
 +                                            }
-+                                            RawTool::Sampler => {
-+                                                let mut pass = w.sampler_tool.pass(&w.samplers, size);
-+                                                canvas.tool(&mut pass).show(ui)
-+                                            }
++                                            RawTool::Sampler => canvas.tool(&mut pass).show(ui),
 +                                        })
 +                                        .inner;
 +                                    canvas_id = Some(out.response.id);
@@ -2079,55 +2123,9 @@ index d528e75d36..b2bc76ef25 100644
 +                                    }
 +                                    if grid_shown {
 +                                        camera::grid_lines(ui.painter(), &view, second);
-                                     }
++                                    }
 +                                    camera::half_names(ui, area, compare);
-                                 });
--                            }
--                            let samplers = &w.samplers;
--                            let clipping_label = words.clipping.clone();
--                            let samplers_label = words.samplers.clone();
--                            // The mask the source hands out is held for the pass; the overlay borrows it.
--                            let clipping = mode.and_then(|mode| preview::clipping_state(source, mode).map(|held| (held, mode)));
--                            let controls = move |ui: &mut Ui, rect: egui::Rect| {
--                                if let Some((held, mode)) = &clipping {
--                                    preview::clipping_overlay(clipping_label.clone(), held, *mode).show_at(ui, rect);
--                                }
--                                let marks = ColorSamplerMarks::new(samplers_label.clone(), samplers);
--                                let marks = match carried {
--                                    Some(carried) => marks.carried(carried),
--                                    None => marks,
--                                };
--                                marks.show_at(ui, rect);
--                            };
--                            let canvas = FullWindowCanvas::new(Bind::bound(&mut view), raster).navigation(navigation).controls(controls);
--                            let canvas = match checkerboard {
--                                Some(checker) => canvas.checkerboard(checker),
--                                None => canvas,
--                            };
--                            if grid_on {
--                                let out = grid::grid_view(ui, &items, &order, current.get(), &mut selected.borrow_mut(), &mut browse.borrow_mut());
--                                if let Some(index) = out.picked {
--                                    current.set(index);
--                                }
--                                if out.rated.is_some() {
--                                    *rated.borrow_mut() = out.rated;
--                                }
--                                return;
--                            }
--                            let out = match tool {
--                                RawTool::Hand => canvas.show(ui),
--                                RawTool::Zoom => {
--                                    let zoom = w.zoom_tool.get_or_insert_with(|| ZoomTool::new(navigation));
--                                    zoom.options = navigation;
--                                    canvas.tool(zoom).show(ui)
--                                }
--                                RawTool::Sampler => {
--                                    let mut pass = w.sampler_tool.pass(&w.samplers, size);
--                                    canvas.tool(&mut pass).show(ui)
--                                }
--                            };
--                            canvas_id = Some(out.response.id);
--                            hover = out.hover.map(|point| [point.x, point.y]);
++                                });
 +                            })
                          });
                      });
@@ -2265,7 +2263,7 @@ index d528e75d36..b2bc76ef25 100644
  
          let output = shown.output;
          let mut events = std::mem::take(&mut self.queued);
-@@ -1595,6 +1612,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1595,6 +1610,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                  Action::Save(command) => self.run_save(&ctx, command),
                  Action::Saved(options) => self.start_save(&ctx, options, true),
                  Action::StopSaving => events.push(RawDevelopEvent::StopSaving),
@@ -2274,7 +2272,7 @@ index d528e75d36..b2bc76ef25 100644
                  Action::Mark(mark) => {
                      let targets = self.targets();
                      self.mark(mark, &targets);
-@@ -1609,11 +1628,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1609,11 +1626,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
          self.announce_selection(&ctx, &words);
  
          let footer = output.picked.and_then(|index| kinds.get(index)).copied();
@@ -2286,6 +2284,27 @@ index d528e75d36..b2bc76ef25 100644
          let finish = match footer {
              Some(Footer::Finish(finish)) => finish,
              _ => self.target.accept(),
+@@ -1632,6 +1644,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+         let mut fields = serde_fields(&self.settings)?;
+         if let serde_json::Value::Object(map) = &mut fields {
+             map.insert("before".to_owned(), serde_json::Value::Bool(self.before));
++            map.insert("compare".to_owned(), serde_json::Value::Bool(self.look.compare != camera::Compare::Off));
+             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
+             let view = if self.view.is_fit() { serde_json::Value::from("fit") } else { serde_json::Value::from(self.view.zoom_percent()) };
+             map.insert("view".to_owned(), view);
+@@ -1729,6 +1742,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+                 self.before = flag(field, &value)?;
+                 Ok(())
+             }
++            "compare" => {
++                if flag(field, &value)? != (self.look.compare != camera::Compare::Off) {
++                    self.look.toggle_compare();
++                }
++                Ok(())
++            }
+             "demosaic" => {
+                 if self.demosaic.is_none() {
+                     return Err(FieldRefusal::Inactive.message(field));
 diff --git a/crates/imaging/src/ui/raw_develop/sync.rs b/crates/imaging/src/ui/raw_develop/sync.rs
 index 616e26f393..fcd5e2318f 100644
 --- a/crates/imaging/src/ui/raw_develop/sync.rs

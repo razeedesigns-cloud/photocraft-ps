@@ -73,3 +73,60 @@ b.clic(19, 45); b.foto('18-recientes'); time.sleep(10); b.foto('19-diez-segundos
 b.pedir('ui.move', x=900, y=600); b.foto('20-mover')
 b.clic(39, 60); b.foto('21-volver'); b.cerrar()
 
+
+# ---- Filtro RAW: una foto inventada grande, la ventana, el raton y las teclas del sistema.
+import ctypes
+from PIL import Image, ImageFilter, ImageDraw
+u32 = ctypes.windll.user32
+def foto_grande(w=3600, h=2400):
+    r = Image.radial_gradient('L').resize((w, h)); g = Image.linear_gradient('L').resize((w, h)); m = Image.effect_mandelbrot((w, h), (-2.0, -1.3, 1.0, 1.3), 60)
+    im = Image.merge('RGB', (Image.blend(r, m, .45), Image.blend(g, m, .35), Image.blend(Image.eval(r, lambda v: 255 - v), g, .5)))
+    d = ImageDraw.Draw(im)
+    for i in range(12): d.ellipse((200 + i * 270, 300 + (i % 4) * 420, 400 + i * 270, 500 + (i % 4) * 420), fill=((i * 53) % 256, (i * 91) % 256, (i * 137) % 256))
+    for i in range(0, w, 24): d.line((i, h - 260, i + 12, h - 40), fill=(240, 240, 240), width=2)
+    a = Image.new('L', (w, h), 0); ImageDraw.Draw(a).rounded_rectangle((120, 90, w - 120, h - 90), 260, fill=255); im.putalpha(a)
+    p = pathlib.Path('foto-de-prueba.png').resolve(); im.save(p, compress_level=1); return str(p)
+def ventana(titulo):
+    hallada = []
+    CB = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def ver(h, _):
+        b = ctypes.create_unicode_buffer(200); u32.GetWindowTextW(ctypes.c_void_p(h), b, 200)
+        if u32.IsWindowVisible(ctypes.c_void_p(h)) and titulo in b.value: hallada.append((h, b.value))
+        return True
+    u32.EnumWindows(CB(ver), 0); return hallada[0] if hallada else (None, None)
+def cliente(h):
+    class R(ctypes.Structure): _fields_ = [(c, ctypes.c_long) for c in 'abcd']
+    class P(ctypes.Structure): _fields_ = [(c, ctypes.c_long) for c in 'xy']
+    r, o = R(), P(); u32.GetClientRect(ctypes.c_void_p(h), ctypes.byref(r)); u32.ClientToScreen(ctypes.c_void_p(h), ctypes.byref(o)); return o.x, o.y, r.c, r.d
+def raton(x, y, hasta=None):
+    u32.SetCursorPos(int(x), int(y)); time.sleep(.25); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.15)
+    if hasta:
+        for i in range(1, 13):
+            u32.SetCursorPos(int(x + (hasta - x) * i / 12), int(y)); u32.mouse_event(1, 0, 0, 0, 0); time.sleep(.04)
+    u32.mouse_event(4, 0, 0, 0, 0); time.sleep(.6)
+def tecla_so(vk): u32.keybd_event(vk, u32.MapVirtualKeyW(vk, 0), 0, 0); time.sleep(.08); u32.keybd_event(vk, u32.MapVirtualKeyW(vk, 0), 2, 0); time.sleep(1)
+def ajustar(c, campos):
+    d = (c.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]
+    for k, v in campos.items(): c.pedir('ui.dialog.set', dialog=str(d.get('dialog') or d.get('id')), field=k, value=v)
+u32.SetProcessDPIAware()
+c = App(7903, foto_grande()); time.sleep(3)
+c.pedir('ui.menu.invoke', id='filter.cameraRaw'); time.sleep(6); c.dialogos()
+h, titulo = ventana('RAW Develop'); print('ventana RAW:', h, titulo, flush=True)
+if h:
+    u32.SetWindowPos(ctypes.c_void_p(h), None, 0, 0, 1900, 1040, 4); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(3)
+    x0, y0, w, a = cliente(h); print('cliente', x0, y0, w, a, flush=True)
+    c.foto('30-raw')
+    ajustar(c, {'exposure': 0.6, 'contrast': 25, 'shadows': 30, 'vibrance': 35, 'clarity': 20}); time.sleep(6); c.foto('31-raw-ajustes')
+    col = x0 + w - 309
+    raton(col + 150, y0 + 38 + 149 + 78 + 40 + 23.5, col + 190); time.sleep(3); c.foto('32-raw-arrastre')
+    tecla_so(0x51); time.sleep(3); c.foto('33-raw-Q')
+    tecla_so(0x51); time.sleep(2); c.foto('34-raw-Q-otra-vez')
+    ajustar(c, {'compare': True}); time.sleep(3); c.foto('35-raw-comparar')
+    ajustar(c, {'view': 100}); time.sleep(6); c.foto('36-raw-comparar-100')
+    ajustar(c, {'compare': False, 'view': 'fit'}); time.sleep(2)
+    u32.SetCursorPos(int(col + 120), int(y0 + 600)); time.sleep(.3)
+    for n in range(3):
+        for _ in range(5): u32.mouse_event(0x800, 0, 0, ctypes.c_ulong(-120 & 0xffffffff), 0); time.sleep(.1)
+        c.foto(f'37-raw-columna-{n}')
+    c.dialogos()
+c.cerrar()
