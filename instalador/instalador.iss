@@ -1,4 +1,4 @@
-﻿#define Nombre "PhotoCraft PS"
+﻿#define Nombre "RZ Studio"
 #define Version "0.24.6"
 
 [Setup]
@@ -7,7 +7,8 @@ AppName={#Nombre}
 AppVersion={#Version}
 AppVerName={#Nombre} {#Version}
 AppComments=Modificación personal, no oficial, de PhotoCraft
-DefaultDirName={localappdata}\Programs\{#Nombre}
+; La carpeta conserva su nombre para que actualizar no deje dos copias.
+DefaultDirName={localappdata}\Programs\PhotoCraft PS
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -38,6 +39,11 @@ Source: "interfaz\config.toml"; DestDir: "{userappdata}\Photocraft"; Tasks: inte
 Source: "interfaz\selection.json"; DestDir: "{localappdata}\ArtCraft\themes"; Tasks: interfaz; Flags: ignoreversion uninsneveruninstall; BeforeInstall: Respaldar
 Source: "interfaz\user.ps-oscuro.json"; DestDir: "{localappdata}\ArtCraft\themes\library"; Tasks: interfaz; Flags: ignoreversion uninsneveruninstall
 
+[InstallDelete]
+; Los accesos con el nombre anterior.
+Type: files; Name: "{userprograms}\PhotoCraft PS.lnk"
+Type: files; Name: "{userdesktop}\PhotoCraft PS.lnk"
+
 [Icons]
 ; Windows muestra en la barra de tareas el icono del acceso del menu Inicio.
 Name: "{userprograms}\{#Nombre}"; Filename: "{app}\photocraft.exe"; IconFilename: "{app}\barra.ico"
@@ -54,7 +60,7 @@ var
 begin
   Result := '';
   if Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq photocraft.exe" | find /I "photocraft.exe"', '', SW_HIDE, ewWaitUntilTerminated, Codigo) and (Codigo = 0) then
-    Result := 'PhotoCraft está abierto. Guardá tu trabajo, cerralo y volvé a intentar.';
+    Result := 'RZ Studio está abierto. Guardá tu trabajo, cerralo y volvé a intentar.';
 end;
 
 procedure Respaldar;

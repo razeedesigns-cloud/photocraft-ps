@@ -80,7 +80,7 @@ jobs:
               esta = ico[pos:pos + tam] in exe
               print('icono en photocraft.exe', e[0] or 256, esta)
               ok &= esta
-          ps = "$s=New-Object -ComObject WScript.Shell; foreach($d in 'Desktop','Programs'){ $l=$s.CreateShortcut((Join-Path ([Environment]::GetFolderPath($d)) 'PhotoCraft PS.lnk')); \"$d $($l.IconLocation) $(Test-Path ($l.IconLocation -replace ',\\d+$',''))\" }"
+          ps = "$s=New-Object -ComObject WScript.Shell; foreach($d in 'Desktop','Programs'){ $l=$s.CreateShortcut((Join-Path ([Environment]::GetFolderPath($d)) 'RZ Studio.lnk')); \"$d $($l.IconLocation) $(Test-Path ($l.IconLocation -replace ',\\d+$',''))\" }"
           out = subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True, text=True).stdout
           print(out)
           ok &= 'color.ico' in out and 'barra.ico' in out and 'False' not in out

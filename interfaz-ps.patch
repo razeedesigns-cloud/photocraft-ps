@@ -45,7 +45,7 @@ index 0000000..3fe45b9
 +    *INPUT.lock().unwrap_or_else(PoisonError::into_inner) = None;
 +}
 diff --git a/apps/photocraft/src/main.rs b/apps/photocraft/src/main.rs
-index fd95a32..ee83e41 100644
+index fd95a32..10d3915 100644
 --- a/apps/photocraft/src/main.rs
 +++ b/apps/photocraft/src/main.rs
 @@ -42,6 +42,7 @@ mod cursor;
@@ -56,6 +56,15 @@ index fd95a32..ee83e41 100644
  #[cfg(target_os = "macos")]
  mod mac_window;
  mod process_identity;
+@@ -186,7 +187,7 @@ fn native_options(frame: &Frame) -> eframe::NativeOptions {
+     let viewport = egui::ViewportBuilder::default().with_icon(app_icon::viewport_icon(std::env::current_exe().ok().as_deref()));
+     let viewport = viewport
+         .with_app_id(os_window::app_id())
+-        .with_title(os_window::name_for(os_window::identity()))
++        .with_title("RZ Studio")
+         .with_inner_size([1440.0, 900.0])
+         .with_min_inner_size(MIN_WINDOW_SIZE)
+         .with_drag_and_drop(true);
 @@ -571,6 +572,8 @@ fn main() -> eframe::Result {
      #[cfg(target_os = "macos")]
      let _ = (new_instance, &launch_options);
@@ -145,7 +154,7 @@ index 933fdca..b19e537 100644
  pub mod rulers;
 diff --git a/crates/ui-egui/src/canvas/ps_home.rs b/crates/ui-egui/src/canvas/ps_home.rs
 new file mode 100644
-index 0000000..adea484
+index 0000000..9e56a16
 --- /dev/null
 +++ b/crates/ui-egui/src/canvas/ps_home.rs
 @@ -0,0 +1,217 @@
@@ -205,7 +214,7 @@ index 0000000..adea484
 +    let width = (beside.width() * DROP_SHARE).max(DROP_LEAST_WIDTH).min(beside.width() - 2.0 * MARGIN).max(0.0);
 +    let centre = beside.center().x;
 +    let title = pos2(centre, page.top() + 150.0);
-+    painter.text(title, Align2::CENTER_CENTER, tl!("Welcome to PhotoCraft"), FontId::new(26.0, FontFamily::Proportional), TEXT);
++    painter.text(title, Align2::CENTER_CENTER, "Welcome to RZ Studio", FontId::new(26.0, FontFamily::Proportional), TEXT);
 +    let top = page.top() + 190.0;
 +    let room = (page.bottom() - top - MARGIN).max(0.0);
 +    // With recent files a short window gives them at least half of the room.
@@ -625,7 +634,7 @@ index c7d24ba..c932967 100644
      let _ = app.run(&format!("layer.newAdjustmentLayer.{}", kind.key()), json!({}));
  }
 diff --git a/crates/ui-egui/src/panels/title_bar.rs b/crates/ui-egui/src/panels/title_bar.rs
-index e72d0cb..652f925 100644
+index e72d0cb..6bfbdb9 100644
 --- a/crates/ui-egui/src/panels/title_bar.rs
 +++ b/crates/ui-egui/src/panels/title_bar.rs
 @@ -1,5 +1,6 @@
@@ -663,6 +672,16 @@ index e72d0cb..652f925 100644
      // The bar never closes the window: File › Exit asks about unsaved work first.
      if out.close_requested {
          let _ = crate::menus::invoke(app, ui.ctx(), "file.exit", serde_json::json!({}));
+@@ -62,7 +61,8 @@ fn window_title_for(app: &PhotocraftApp, identity: crate::os_window::LaunchIdent
+     let active = app.session.active();
+     let document = active.map(|d| (d.doc.name.as_str(), d.is_dirty()));
+     let mark = active.map(|d| crate::canvas::tabs::copyright_prefix(app, d)).unwrap_or_default();
+-    crate::channel_titles::os_title(crate::os_window::name_for(identity), document, app.session.prefs().interface.show_file_name_in_title, mark)
++    let name = if identity == crate::os_window::LaunchIdentity::NightlyV1 { crate::os_window::name_for(identity) } else { "RZ Studio" };
++    crate::channel_titles::os_title(name, document, app.session.prefs().interface.show_file_name_in_title, mark)
+ }
+ 
+ #[cfg(test)]
 diff --git a/crates/ui-egui/src/panels/toolbar.rs b/crates/ui-egui/src/panels/toolbar.rs
 index d3d4fcb..003ccf1 100644
 --- a/crates/ui-egui/src/panels/toolbar.rs

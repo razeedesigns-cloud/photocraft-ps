@@ -103,7 +103,7 @@ int WINAPI wWinMain(HINSTANCE yo, HINSTANCE, PWSTR, int) {
 
     WNDCLASSW clase{}; clase.lpfnWndProc = proceso; clase.hInstance = yo; clase.lpszClassName = L"PhotoCraftPSCarga"; clase.hCursor = LoadCursorW(nullptr, IDC_APPSTARTING);
     RegisterClassW(&clase);
-    ventana = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, clase.lpszClassName, L"PhotoCraft PS", WS_POPUP,
+    ventana = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, clase.lpszClassName, L"RZ Studio", WS_POPUP,
                               info.rcWork.left, info.rcWork.top, 10, 10, nullptr, nullptr, yo, nullptr);
     escala = GetDpiForWindow(ventana) / 96.0;
     int w = int(ANCHO * escala + .5), h = int(ALTO * escala + .5);
