@@ -16,6 +16,7 @@ Qué cambió en cada actualización, de la más nueva a la más vieja. Los horar
 
 ### Pendiente
 - Exportar degradados y el tipo Noise aparecen en gris: todavía no funcionan.
+- La lista rápida de Propiedades puede no cerrarse con Escape: se cierra haciendo clic afuera.
 
 ## 28 de diciembre de 2026, 19:07
 
