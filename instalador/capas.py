@@ -98,7 +98,11 @@ def probar_estilo(h, puerto):
     def tocar(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); d.pedir('ui.click', x=int(x), y=int(y)); time.sleep(3)
     d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); barra = esperar(131, '90-estilo'); res = {'barra': bool(barra)}
     if not barra: d.cerrar(); return res
-    tocar(barra[0] + 60, barra[1] + 6); editor = esperar(416, '91-editor'); res['editor'] = bool(editor)
+    # Si aca un cuadro tarda mas de 0,8 s, egui no toma el clic: se repite, como lo haria una persona.
+    for vez in range(5):
+        tocar(barra[0] + 60, barra[1] + 6); editor = esperar(416, '91-editor', 20)
+        if editor: print('ESTILO abre al intento', vez + 1, flush=True); break
+    res['editor'] = bool(editor)
     if not editor: d.cerrar(); return res
     # El nombre se escribe y New guarda; despues se cierran las dos ventanas con Escape.
     d.pedir('ui.type', text='Dorado del archivo'); time.sleep(8); buscar(416)[0].save(CAP / '92-nombre.png')

@@ -163,12 +163,14 @@ def dentro(nombre):
     im = ImageGrab.grab().convert('RGB').crop((OX, OY, OX + 1910, OY + 1030)); im.save(CAP / (nombre + '.png')); return im
 def colorido(im, x, y): p = im.getpixel((x - OX, y - OY)); return max(p) - min(p) > 25
 def paso(que, hace, nombre, ventana_, color_):
-    hace(); t = time.time()
+    hace(); t = time.time(); veces = 1
     while True:
         im = dentro(nombre); r = (colorido(im, 936 + 43 + 32 * 11, 575), colorido(im, 850, 300))  # miniatura fuera de la imagen; imagen
-        if r == (ventana_, color_) or time.time() - t > 60: break
+        if r == (ventana_, color_) or time.time() - t > 100: break
+        # Si aca un cuadro tarda mas de 0,8 s, egui no toma el clic: se repite, como lo haria una persona.
+        if time.time() - t > 20 * veces and veces < 5: veces += 1; hace()
         d.pedir('ui.inspect'); time.sleep(1)
-    print('DEGRADADO', que, 'ventana', r[0], 'color', r[1], 'en', round(time.time() - t, 1), 's', flush=True); assert r == (ventana_, color_), que
+    print('DEGRADADO', que, 'ventana', r[0], 'color', r[1], 'en', round(time.time() - t, 1), 's, intentos', veces, flush=True); assert r == (ventana_, color_), que
 # Por el canal del programa: con cuadros de mas de 0,8 s un clic del mouse no cuenta como clic.
 def tocar(x, y): u32.SetCursorPos(int(x), int(y)); time.sleep(1); d.pedir('ui.click', x=int(x) - OX, y=int(y) - OY); time.sleep(2)
 BARRA, OTRA = (1700, 692), (936 + 28 + 15 + 32 * 9, 575 + 32 * 3)
