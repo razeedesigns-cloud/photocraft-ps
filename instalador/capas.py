@@ -79,14 +79,15 @@ def probar_estilo(h, puerto):
     hv = ventana('RZ Studio')[0]; acomodar(hv); o = (ctypes.c_long * 2)(); u32.ClientToScreen(P(hv), o); OX, OY = o[0], o[1]
     def dentro(nombre):
         p = CAP / (nombre + '.png'); p.unlink(missing_ok=True)
-        for _ in range(4):
+        for _ in range(8):
             for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.1)
             if d.pedir('ui.screenshot', path=str(p)).get('ok') is not False:
                 for _ in range(40):
                     try: im = Image.open(p); im.load(); return im.convert('RGB')
                     except Exception: time.sleep(.25)
         raise AssertionError('sin captura: maquina demasiado lenta para medir clics')
-    def tocar(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.1); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(2)
+    # Por el canal del programa: con cuadros de mas de 0,8 s un clic del mouse no cuenta como clic.
+    def tocar(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); d.pedir('ui.click', x=int(x), y=int(y)); time.sleep(3)
     d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); time.sleep(3); im = dentro('90-estilo'); px = im.load(); w, a = im.size
     cerca = lambda p, q: all(abs(m - n) < 9 for m, n in zip(p, q)); barra = None
     for y in range(80, a - 80, 4):

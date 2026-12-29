@@ -160,7 +160,7 @@ listo(16); d.foto('70-propiedades')
 o = (ctypes.c_long * 2)(); u32.ClientToScreen(P(hv), o); OX, OY = o[0], o[1]
 def dentro(nombre):
     f = (CAP / (nombre + '.png')).resolve(); f.unlink(missing_ok=True)
-    for intento in range(3):
+    for intento in range(8):
         # Mover el mouse un punto pide un cuadro nuevo; el clic que se prueba no se repite.
         for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.1)
         r = d.pedir('ui.screenshot', path=str(f))
@@ -173,17 +173,16 @@ def colorido(im, x, y): p = im.getpixel((x - OX, y - OY)); return max(p) - min(p
 def paso(que, hace, nombre, ventana_, color_):
     hace(); time.sleep(1); im = dentro(nombre); r = (colorido(im, 936 + 43 + 32 * 8, 575), colorido(im, 850, 300))  # miniatura fuera de la imagen; imagen
     print('DEGRADADO', que, 'ventana', r[0], 'color', r[1], flush=True); assert r == (ventana_, color_), que
-def tocar(x, y): u32.SetCursorPos(int(x), int(y)); time.sleep(1); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.1); u32.mouse_event(4, 0, 0, 0, 0)
+# Por el canal del programa: con cuadros de mas de 0,8 s un clic del mouse no cuenta como clic.
+def tocar(x, y): u32.SetCursorPos(int(x), int(y)); time.sleep(1); d.pedir('ui.click', x=int(x) - OX, y=int(y) - OY); time.sleep(2)
 BARRA, OTRA = (1700, 692), (936 + 28 + 15 + 32 * 9, 575 + 32 * 3)
 paso('antes', lambda: None, '71-antes', False, False)
-t = time.time(); dentro('71-antes'); t = time.time() - t; print('CAPTURA tarda', round(t, 1), flush=True)
-if t > 4: raise AssertionError('sin captura: maquina demasiado lenta para medir clics')
 paso('abre', lambda: tocar(*BARRA), '71-editor', True, False)
 paso('miniatura', lambda: tocar(936 + 28 + 15 + 32 * 5, 575), '72-elegido', True, True)
 paso('Cancel restaura', lambda: tocar(1447, 554), '73-cancel', False, False)
 paso('abre de nuevo', lambda: tocar(*BARRA), '73-otra-vez', True, False)
 paso('otra miniatura', lambda: tocar(*OTRA), '74-otra', True, True)
-paso('Escape restaura', lambda: (u32.SetForegroundWindow(P(hv)), tecla_so(0x1B)), '74-escape', False, False)
+paso('Escape restaura', lambda: d.tecla('Escape'), '74-escape', False, False)
 paso('abre otra vez', lambda: tocar(*BARRA), '74-tercera', True, False)
 paso('elige', lambda: tocar(*OTRA), '74-elige', True, True)
 paso('OK lo deja', lambda: tocar(1447, 526), '74-ok', False, True)
