@@ -154,7 +154,7 @@ listo(16); d.foto('70-propiedades')
 o = (ctypes.c_long * 2)(); u32.ClientToScreen(P(hv), o); OX, OY = o[0], o[1]
 def dentro(nombre):
     f = (CAP / (nombre + '.png')).resolve(); f.unlink(missing_ok=True)
-    for intento in range(5):
+    for intento in range(3):
         # Mover el mouse un punto pide un cuadro nuevo; el clic que se prueba no se repite.
         for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.1)
         r = d.pedir('ui.screenshot', path=str(f))
@@ -165,11 +165,13 @@ def dentro(nombre):
     raise AssertionError('sin captura ' + nombre)
 def colorido(im, x, y): p = im.getpixel((x - OX, y - OY)); return max(p) - min(p) > 25
 def paso(que, hace, nombre, ventana_, color_):
-    hace(); time.sleep(1); im = dentro(nombre); r = (colorido(im, 1005, 575), colorido(im, 850, 300))
+    hace(); time.sleep(1); im = dentro(nombre); r = (colorido(im, 936 + 43 + 32 * 8, 575), colorido(im, 850, 300))  # miniatura fuera de la imagen; imagen
     print('DEGRADADO', que, 'ventana', r[0], 'color', r[1], flush=True); assert r == (ventana_, color_), que
 def tocar(x, y): u32.SetCursorPos(int(x), int(y)); time.sleep(1); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.1); u32.mouse_event(4, 0, 0, 0, 0)
 BARRA, OTRA = (1700, 692), (936 + 28 + 15 + 32 * 9, 575 + 32 * 3)
 paso('antes', lambda: None, '71-antes', False, False)
+t = time.time(); dentro('71-antes'); t = time.time() - t; print('CAPTURA tarda', round(t, 1), flush=True)
+if t > 4: raise AssertionError('sin captura: maquina demasiado lenta para medir clics')
 paso('abre', lambda: tocar(*BARRA), '71-editor', True, False)
 paso('miniatura', lambda: tocar(936 + 28 + 15 + 32 * 5, 575), '72-elegido', True, True)
 paso('Cancel restaura', lambda: tocar(1447, 554), '73-cancel', False, False)
