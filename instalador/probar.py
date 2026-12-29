@@ -134,6 +134,15 @@ def acomodar(h, w=1920, a=1040): u32.SetWindowPos(P(h), None, 0, 0, w, a, 4); u3
 # ---- Los errores que se corrigieron no pueden volver: el Before de Camera Raw, el orden de capas y el degradado de un archivo.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capas
+def velocidad():
+    # egui descarta un clic que dura mas de 0,8 s: con menos de unos cuadros por segundo no se puede medir nada con clics.
+    d = App(7919, retrato()); hv = ventana('RZ Studio')[0]
+    if hv: acomodar(hv)
+    time.sleep(6); a = d.pedir('ui.inspect')['result']['frame']; t = time.time()
+    while time.time() - t < 10: u32.mouse_event(1, 1, 0, 0, 0); time.sleep(.03); u32.mouse_event(1, -1, 0, 0, 0); time.sleep(.03)
+    v = (d.pedir('ui.inspect')['result']['frame'] - a) / (time.time() - t); d.cerrar(); return v
+v = velocidad(); print('CAPAS RESULTADO cuadros por segundo', round(v, 2), flush=True)
+if v < float(os.environ.get('CUADROS_MINIMOS', 3)): raise AssertionError('sin captura: maquina demasiado lenta para medir clics')
 for n, prueba in enumerate((capas.probar_before, capas.probar_capas, capas.probar_estilo)):
     r = prueba(globals(), 7920 + n); print('CAPAS RESULTADO', prueba.__name__, r, flush=True); assert all(r.values()), (prueba.__name__, r)
 
