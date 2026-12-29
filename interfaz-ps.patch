@@ -1488,6 +1488,32 @@ index 0000000..a378d8b
 +        }
 +    }
 +}
+diff --git a/crates/ui-egui/src/input/stylus.rs b/crates/ui-egui/src/input/stylus.rs
+index 14589e0..e8df5ba 100644
+--- a/crates/ui-egui/src/input/stylus.rs
++++ b/crates/ui-egui/src/input/stylus.rs
+@@ -433,10 +433,20 @@ impl PenContacts {
+     }
+ }
+ 
++/// The longest mouse press that is still a click, in seconds. egui's 0.8 s drops a quick click whose press and release
++/// fall in frames further apart than that, as they do while a heavy document redraws.
++const MOUSE_CLICK: f64 = 4.0;
++
+ /// Turn egui's touch press-and-hold off while a pen contact is down (and through the frame it
+ /// lifts in, so the release is the click a quick tap would be), back on otherwise for fingers.
++///
++/// With no finger down the limit is longer too ([`MOUSE_CLICK`]): a press-and-hold is a touch screen's gesture only.
+ pub(crate) fn pen_hold_is_no_right_click(ctx: &egui::Context, pen_down: bool) {
+-    let want = if pen_down { f64::INFINITY } else { egui::InputOptions::default().max_click_duration };
++    let want = match (pen_down, ctx.input(egui::InputState::any_touches)) {
++        (true, _) => f64::INFINITY,
++        (false, true) => egui::InputOptions::default().max_click_duration,
++        (false, false) => MOUSE_CLICK,
++    };
+     if ctx.options(|o| o.input_options.max_click_duration) != want {
+         ctx.options_mut(|o| o.input_options.max_click_duration = want);
+     }
 diff --git a/crates/ui-egui/src/panels/brand.rs b/crates/ui-egui/src/panels/brand.rs
 index 0686a1e..43ab8c6 100644
 --- a/crates/ui-egui/src/panels/brand.rs

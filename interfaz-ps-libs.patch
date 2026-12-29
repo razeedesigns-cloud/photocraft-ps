@@ -37,7 +37,7 @@ index db5f1c8ee3..0e24416e12 100644
              ring_max: tokens.size.control.md,
 diff --git a/crates/draw/src/ui/gradient/map/editor_window.rs b/crates/draw/src/ui/gradient/map/editor_window.rs
 new file mode 100644
-index 0000000000..766928abe2
+index 0000000000..92414ce0d5
 --- /dev/null
 +++ b/crates/draw/src/ui/gradient/map/editor_window.rs
 @@ -0,0 +1,383 @@
@@ -60,7 +60,7 @@ index 0000000000..766928abe2
 +
 +use craft_color_ui::ui::gradient::{GradientEditor, GradientStops, Sampler, StopColor, StopRef, StopRow, StopRows, StopRules, stops};
 +
-+use super::super::preset_grid::{preset_grid, solid};
++use super::super::preset_grid::{preset_grid, pressed, solid};
 +use super::{GradientGroup, GradientMap, GradientMapEditor, GradientMapWords, GradientRef, MAX_STOPS, MIN_STOPS};
 +
 +/// The form's width and the height of its two parts, above and below the stop bar.
@@ -409,9 +409,9 @@ index 0000000000..766928abe2
 +        let color = Rect::from_min_max(at(88.0, y - 11.0), at(148.0, y + 11.0));
 +        ui.painter().rect_filled(color.shrink(2.0), 0.0, Color32::from(stop.color));
 +        boxed(ui, 88.0, 148.0, y);
-+        let pressed = ui.interact(color, ui.id().with("gradient-editor-color"), Sense::click());
-+        pressed.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, words.color.as_str()));
-+        if pressed.clicked() {
++        let well = ui.interact(color, ui.id().with("gradient-editor-color"), Sense::click());
++        well.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, words.color.as_str()));
++        if pressed(&well) {
 +            let request = ColorRequest::new("gradient-stop", stop.color).title(words.stop_color.clone());
 +            out.color_requested = Some(StopColor::new(index, stop.tag, request).at(color));
 +        }
@@ -616,7 +616,7 @@ index 0000000000..a8651f42a9
 +    }
 +}
 diff --git a/crates/draw/src/ui/gradient/map/mod.rs b/crates/draw/src/ui/gradient/map/mod.rs
-index 273ba5eb9d..9e2b334d0d 100644
+index 273ba5eb9d..e26206b71a 100644
 --- a/crates/draw/src/ui/gradient/map/mod.rs
 +++ b/crates/draw/src/ui/gradient/map/mod.rs
 @@ -7,23 +7,27 @@
@@ -649,7 +649,7 @@ index 273ba5eb9d..9e2b334d0d 100644
 +use craft_color_ui::ui::gradient::{ColorStop, GradientStops, Sampler, StopColor};
  use serde::{Deserialize, Serialize};
  
-+use super::preset_grid::{paint_bar, preset_grid, solid};
++use super::preset_grid::{paint_bar, preset_grid, pressed, solid};
  use super::{GradientGroup, GradientRef};
 +use editor_window::{Editing, WindowOutput};
  
@@ -840,7 +840,7 @@ index 273ba5eb9d..9e2b334d0d 100644
 +            let colors = &colors.tokens.tokens().color;
 +            let edge = if response.hovered() { solid(colors.text.normal) } else { solid(colors.line.control_edge) };
 +            ui.painter().rect_stroke(bar, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
-+            if response.on_hover_text(words.edit.as_str()).clicked() && !editing.open {
++            if pressed(&response.on_hover_text(words.edit.as_str())) && !editing.open {
 +                editing = Editing::start(&base);
              }
 -            let rules = StopRules::new(StopRows::ColorOnly).stops(MIN_STOPS, MAX_STOPS);
@@ -956,10 +956,10 @@ index 311d029f57..25657e46fb 100644
  pub use tile::{FocusOutline, GradientTile};
 diff --git a/crates/draw/src/ui/gradient/preset_grid.rs b/crates/draw/src/ui/gradient/preset_grid.rs
 new file mode 100644
-index 0000000000..6e67be6966
+index 0000000000..b33b277186
 --- /dev/null
 +++ b/crates/draw/src/ui/gradient/preset_grid.rs
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,187 @@
 +//! [`preset_grid`]: the presets of a gradient editor as the reference application lists them: folders that open and
 +//! close, each holding small square swatches with the gradient drawn from corner to corner, in a sunken well that
 +//! scrolls.
@@ -1058,7 +1058,7 @@ index 0000000000..6e67be6966
 +                painter.text(pos2(bar.left() + 42.0, bar.center().y), Align2::LEFT_CENTER, &group.name, FontId::proportional(12.0), text);
 +                let count = group.items.len().to_string();
 +                painter.text(pos2(bar.right() - 8.0, bar.center().y), Align2::RIGHT_CENTER, count, FontId::proportional(11.0), muted);
-+                if head.clicked() {
++                if pressed(&head) {
 +                    changed = true;
 +                    if !folders.open.remove(&group.name) {
 +                        folders.open.insert(group.name.clone());
@@ -1085,7 +1085,7 @@ index 0000000000..6e67be6966
 +                } else if response.hovered() {
 +                    ui.painter().rect_stroke(cell, 0.0, Stroke::new(1.0, text), StrokeKind::Outside);
 +                }
-+                if response.clicked() {
++                if pressed(&response) {
 +                    picked = Some(key);
 +                }
 +                let _ = response.on_hover_text(&preset.name);
@@ -1139,6 +1139,13 @@ index 0000000000..6e67be6966
 +    for (x, y) in (0..rows).flat_map(|y| (0..columns).map(move |x| (x, y))).filter(|(x, y)| (x + y) % 2 == 1) {
 +        painter.rect_filled(Rect::from_min_size(rect.min + vec2(x as f32, y as f32) * side, Vec2::splat(side)), 0.0, Color32::WHITE);
 +    }
++}
++
++/// Whether `response` was pressed. It acts on the press, so a slow frame between press and release loses nothing: egui
++/// drops a click whose release comes 0.8 s late. A second pass of the same frame has no press left to act on.
++pub(super) fn pressed(response: &egui::Response) -> bool {
++    let (down, by_pointer) = response.ctx.input(|input| (input.pointer.primary_pressed(), input.pointer.primary_clicked()));
++    (down && response.is_pointer_button_down_on()) || (response.clicked() && !by_pointer)
 +}
 diff --git a/crates/imaging/src/ui/layer_style/dialog.rs b/crates/imaging/src/ui/layer_style/dialog.rs
 index 1008284df3..0fbf149c6d 100644
@@ -1263,10 +1270,10 @@ index 1008284df3..0fbf149c6d 100644
                  self.extras.fill_default = out.fill_default.map(|(key, value)| (id, key, value));
 diff --git a/crates/imaging/src/ui/layer_style/gradient.rs b/crates/imaging/src/ui/layer_style/gradient.rs
 new file mode 100644
-index 0000000000..0eb771d5be
+index 0000000000..5ecfadaf72
 --- /dev/null
 +++ b/crates/imaging/src/ui/layer_style/gradient.rs
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,84 @@
 +//! The Gradient field: the gradient as a bar with an arrow at its end, as the reference application shows it. A press
 +//! asks the host for the Gradient Editor.
 +
@@ -1315,7 +1322,7 @@ index 0000000000..0eb771d5be
 +    let at = pos2(bar.right() + ARROW / 2.0, bar.center().y);
 +    let arrow = vec![at + vec2(-3.5, -1.5), at + vec2(0.0, 2.0), at + vec2(3.5, -1.5)];
 +    painter.add(Shape::line(arrow, Stroke::new(1.25, solid(colors.text.normal))));
-+    response.clicked()
++    pressed(&response)
 +}
 +
 +/// The gradient from left to right over a grid that shows where it is translucent.
@@ -1343,6 +1350,13 @@ index 0000000000..0eb771d5be
 +        }
 +    }
 +    painter.add(Shape::mesh(mesh));
++}
++
++/// Whether `response` was pressed. It acts on the press, so a slow frame between press and release loses nothing: egui
++/// drops a click whose release comes 0.8 s late. A second pass of the same frame has no press left to act on.
++fn pressed(response: &egui::Response) -> bool {
++    let (down, by_pointer) = response.ctx.input(|input| (input.pointer.primary_pressed(), input.pointer.primary_clicked()));
++    (down && response.is_pointer_button_down_on()) || (response.clicked() && !by_pointer)
 +}
 diff --git a/crates/imaging/src/ui/layer_style/hosted.rs b/crates/imaging/src/ui/layer_style/hosted.rs
 index 0ca93e780d..884793cef6 100644
