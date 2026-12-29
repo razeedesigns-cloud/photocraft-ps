@@ -133,10 +133,14 @@ def recorrer(x, y0, y1, pre):
 def acomodar(h, w=1920, a=1040): u32.SetWindowPos(P(h), None, 0, 0, w, a, 4); u32.SetForegroundWindow(P(h)); time.sleep(4)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from capas import probar_capas
+import capas
 import urllib.request
-inst = pathlib.Path(os.environ['RUNNER_TEMP']) / 'viejo.exe'
-urllib.request.urlretrieve('https://github.com/razeedesigns-cloud/photocraft-ps/releases/latest/download/Instalador-PhotoCraft-PS.exe', inst)
-subprocess.run([str(inst), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'])
-try: print('CAPAS RESULTADO publicada', probar_capas(App, 7920, globals()), flush=True)
-finally: sys.exit(1)
+if os.environ.get('RUNNER_TEMP') and pathlib.Path('instalador/publicada').exists():
+    inst = pathlib.Path(os.environ['RUNNER_TEMP']) / 'viejo.exe'
+    urllib.request.urlretrieve('https://github.com/razeedesigns-cloud/photocraft-ps/releases/latest/download/Instalador-PhotoCraft-PS.exe', inst)
+    subprocess.run([str(inst), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'])
+import traceback
+for n, f in enumerate((capas.probar_before, capas.probar_capas, capas.probar_estilo)):
+    try: print('CAPAS RESULTADO', f.__name__, f(globals(), 7920 + n), flush=True)
+    except Exception as e: print('CAPAS fallo', f.__name__, repr(e)[:300], flush=True); traceback.print_exc()
+sys.exit(1)
