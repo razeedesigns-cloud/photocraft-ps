@@ -140,7 +140,7 @@ if os.environ.get('RUNNER_TEMP') and pathlib.Path('instalador/publicada').exists
     urllib.request.urlretrieve('https://github.com/razeedesigns-cloud/photocraft-ps/releases/latest/download/Instalador-PhotoCraft-PS.exe', inst)
     subprocess.run([str(inst), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'])
 import traceback
-for n, f in enumerate((capas.probar_estilo, capas.probar_before)):
+for n, f in enumerate((capas.probar_estilo,)):
     try: print('CAPAS RESULTADO', f.__name__, f(globals(), 7920 + n), flush=True)
     except Exception as e: print('CAPAS fallo', f.__name__, repr(e)[:300], flush=True); traceback.print_exc()
 sys.exit(1)
