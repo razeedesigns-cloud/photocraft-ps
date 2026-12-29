@@ -4,6 +4,9 @@ from pathlib import Path
 
 def armar(h, puerto, imagen):
     d = h['App'](puerto, imagen); h['time'].sleep(2)
+    for _ in range(12):  # el cartel del primer arranque puede tardar en irse
+        if not (d.pedir('ui.inspect').get('result') or {}).get('dialogs'): break
+        d.tecla('Escape'); h['time'].sleep(2)
     def hacer(c, **p):
         r = d.pedir('engine.execute', command=c, params=p); assert r.get('ok') is not False, (c, r); return r.get('result') or {}
     return d, hacer
@@ -67,6 +70,9 @@ def probar_before(h, puerto):
         res[vez] = all(abs(a - b) < 14 for a, b in zip(visto, quiero)); print('BEFORE', vez, 'BIEN' if res[vez] else 'MAL', visto, 'esperado', quiero, flush=True)
         ImageGrab.grab().save(CAP / f'85-before-{vez}.png')
         i = (d.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]; d.pedir('ui.dialog.cancel', dialog=str(i.get('dialog') or i.get('id'))); time.sleep(4)
+        for _ in range(20):
+            if not (d.pedir('ui.inspect').get('result') or {}).get('dialogs') and not ventana('RAW Develop')[0]: break
+            time.sleep(1)
         if vez == 'primera': hacer('image.adjustments.invert'); time.sleep(1)
     d.cerrar(); return res
 
