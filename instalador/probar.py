@@ -149,41 +149,33 @@ hacer('layer.newAdjustmentLayer.gradientMap')
 hv = ventana('RZ Studio')[0]
 if hv: acomodar(hv)
 listo(16); d.foto('70-propiedades')
-def tocar(x, y):
-    # Un clic corto: apretar mas de 0,8 s no cuenta como clic.
-    u32.SetCursorPos(int(x), int(y)); time.sleep(4); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.05); u32.mouse_event(4, 0, 0, 0, 0); listo(20)
-def adj():
-    r = d.pedir('engine.execute', command='layer.setAdjustment', params={'dither': False}); return r
-def viva(x, y):
-    p = ImageGrab.grab().convert('RGB').getpixel((x, y)); return max(p) - min(p) > 25
-def insistir(x, y, listo_si, que):
-    # Sin placa de video un cuadro puede tardar mas que el clic y perderlo: se repite, como haria una persona.
-    for n in range(6):
-        tocar(x, y)
-        for _ in range(6):
-            if listo_si(): print('DEGRADADO', que, 'al intento', n + 1, flush=True); listo(8); return
-            listo(4)
-    d.foto('79-fallo'); raise AssertionError(que)
-insistir(1700, 692, lambda: viva(1005, 575), 'ventana abierta'); d.foto('71-editor')
-def color():
-    r, g, b = ImageGrab.grab().convert('RGB').getpixel((850, 300)); return (r, g, b), max(r, g, b) - min(r, g, b) > 25
-def espera(con_color, que):
-    for _ in range(20):
-        c, hay = color()
-        if hay == con_color: print('DEGRADADO', que, 'bien', c, flush=True); return
-        listo(4)
-    d.foto('79-fallo'); raise AssertionError(f'{que}: {c}')
-espera(False, 'antes')
-insistir(936 + 28 + 15 + 32 * 5, 575, lambda: viva(850, 300), 'elegido'); d.foto('72-elegido')
-tocar(936 + 28 + 15 + 32 * 9, 575 + 32 * 3); listo(24); d.foto('73-otro')
-u32.SetForegroundWindow(P(hv)); tecla_so(0x1B); listo(16); d.foto('74-escape'); print('DEGRADADO escape cierra:', not viva(850, 300), flush=True)
-if viva(850, 300): tecla_so(0x1B); listo(16); d.foto('74-escape-dos'); print('DEGRADADO segundo escape cierra:', not viva(850, 300), flush=True)
-if viva(850, 300): insistir(1447, 554, lambda: not viva(850, 300), 'boton Cancel')
-espera(False, 'cancelado'); d.foto('74-cancelado')
-insistir(1700, 692, lambda: viva(1005, 575), 'reabierta'); insistir(936 + 28 + 15 + 32 * 9, 575 + 32 * 3, lambda: viva(850, 300), 'elegido de nuevo')
-insistir(1447, 526, lambda: not viva(1005, 575), 'boton OK'); espera(True, 'OK lo deja'); d.foto('74-ok')
-tocar(1900, 692); d.foto('75-lista'); d.tecla('Escape'); listo(8)
-d.pedir('ui.menu.invoke', id='window.panel.gradientEditor'); listo(20); d.foto('76-panel')
+
+# La pantalla de esta maquina muestra cuadros viejos: el estado se mira en la captura que saca el propio programa.
+o = (ctypes.c_long * 2)(); u32.ClientToScreen(P(hv), o); OX, OY = o[0], o[1]
+def dentro(nombre):
+    f = (CAP / (nombre + '.png')).resolve(); f.unlink(missing_ok=True); d.pedir('ui.screenshot', path=str(f))
+    for _ in range(80):
+        try: im = Image.open(f); im.load(); return im.convert('RGB')
+        except Exception: time.sleep(.25)
+    raise AssertionError('sin captura ' + nombre)
+def colorido(im, x, y): p = im.getpixel((x - OX, y - OY)); return max(p) - min(p) > 25
+def paso(que, hace, nombre, ventana_, color_):
+    hace(); time.sleep(1); im = dentro(nombre); r = (colorido(im, 1005, 575), colorido(im, 850, 300))
+    print('DEGRADADO', que, 'ventana', r[0], 'color', r[1], flush=True); assert r == (ventana_, color_), que
+def tocar(x, y): u32.SetCursorPos(int(x), int(y)); time.sleep(1); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.1); u32.mouse_event(4, 0, 0, 0, 0)
+BARRA, OTRA = (1700, 692), (936 + 28 + 15 + 32 * 9, 575 + 32 * 3)
+paso('antes', lambda: None, '71-antes', False, False)
+paso('abre', lambda: tocar(*BARRA), '71-editor', True, False)
+paso('miniatura', lambda: tocar(936 + 28 + 15 + 32 * 5, 575), '72-elegido', True, True)
+paso('Cancel restaura', lambda: tocar(1447, 554), '73-cancel', False, False)
+paso('abre de nuevo', lambda: tocar(*BARRA), '73-otra-vez', True, False)
+paso('otra miniatura', lambda: tocar(*OTRA), '74-otra', True, True)
+paso('Escape restaura', lambda: (u32.SetForegroundWindow(P(hv)), tecla_so(0x1B)), '74-escape', False, False)
+paso('abre otra vez', lambda: tocar(*BARRA), '74-tercera', True, False)
+paso('elige', lambda: tocar(*OTRA), '74-elige', True, True)
+paso('OK lo deja', lambda: tocar(1447, 526), '74-ok', False, True)
+tocar(1900, 692); time.sleep(2); dentro('75-lista'); d.tecla('Escape')
+d.pedir('ui.menu.invoke', id='window.panel.gradientEditor'); time.sleep(3); dentro('76-panel')
 d.cerrar()
 
 d = App(7905, retrato()); time.sleep(2)
