@@ -153,10 +153,15 @@ listo(16); d.foto('70-propiedades')
 # La pantalla de esta maquina muestra cuadros viejos: el estado se mira en la captura que saca el propio programa.
 o = (ctypes.c_long * 2)(); u32.ClientToScreen(P(hv), o); OX, OY = o[0], o[1]
 def dentro(nombre):
-    f = (CAP / (nombre + '.png')).resolve(); f.unlink(missing_ok=True); d.pedir('ui.screenshot', path=str(f))
-    for _ in range(80):
-        try: im = Image.open(f); im.load(); return im.convert('RGB')
-        except Exception: time.sleep(.25)
+    f = (CAP / (nombre + '.png')).resolve(); f.unlink(missing_ok=True)
+    for intento in range(5):
+        # Mover el mouse un punto pide un cuadro nuevo; el clic que se prueba no se repite.
+        for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.1)
+        r = d.pedir('ui.screenshot', path=str(f))
+        if r.get('ok') is False: print('CAPTURA intento', intento + 1, r.get('error'), flush=True); continue
+        for _ in range(40):
+            try: im = Image.open(f); im.load(); return im.convert('RGB')
+            except Exception: time.sleep(.25)
     raise AssertionError('sin captura ' + nombre)
 def colorido(im, x, y): p = im.getpixel((x - OX, y - OY)); return max(p) - min(p) > 25
 def paso(que, hace, nombre, ventana_, color_):
