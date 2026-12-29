@@ -136,8 +136,12 @@ import colorsys
 d = App(7906, retrato()); time.sleep(2)
 def hacer(cmd, **p): r = d.pedir('engine.execute', command=cmd, params=p); time.sleep(.6); return r
 def listo(seg=20):
-    # Esta maquina dibuja sin placa de video: la pantalla llega varios segundos despues que el programa.
-    for _ in range(seg // 4): d.pedir('ui.inspect'); time.sleep(4)
+    # Sin placa de video la pantalla muestra el cuadro anterior: se mueve el mouse un punto para que salgan cuadros nuevos.
+    p = (ctypes.c_long * 2)(); u32.GetCursorPos(p); x, y = p[0], p[1]
+    for _ in range(seg // 4):
+        for n in range(6): u32.SetCursorPos(x + n % 2, y); time.sleep(.6)
+        d.pedir('ui.inspect')
+    u32.SetCursorPos(x, y)
 def tono(h, v): return '#%02x%02x%02x' % tuple(int(c * 255) for c in colorsys.hsv_to_rgb(h % 1, .85, v))
 for n in range(75):
     h = n / 75; d.pedir('engine.execute', command='gradient.presets.new', params={'name': f'Pack {n + 1}', 'group': 'Pack de prueba', 'stops': [[0, tono(h, .1)], [.35 + .3 * (n % 3) / 3, tono(h + .12, .8)], [1, tono(h + .3, 1)]]})
@@ -172,7 +176,12 @@ def espera(con_color, que):
 espera(False, 'antes')
 insistir(936 + 28 + 15 + 32 * 5, 575, lambda: viva(850, 300), 'elegido'); d.foto('72-elegido')
 tocar(936 + 28 + 15 + 32 * 9, 575 + 32 * 3); listo(24); d.foto('73-otro')
-u32.SetForegroundWindow(P(hv)); tecla_so(0x1B); espera(False, 'cancelado'); listo(12); d.foto('74-cancelado')
+u32.SetForegroundWindow(P(hv)); tecla_so(0x1B); listo(16); d.foto('74-escape'); print('DEGRADADO escape cierra:', not viva(850, 300), flush=True)
+if viva(850, 300): tecla_so(0x1B); listo(16); d.foto('74-escape-dos'); print('DEGRADADO segundo escape cierra:', not viva(850, 300), flush=True)
+if viva(850, 300): insistir(1447, 554, lambda: not viva(850, 300), 'boton Cancel')
+espera(False, 'cancelado'); d.foto('74-cancelado')
+insistir(1700, 692, lambda: viva(1005, 575), 'reabierta'); insistir(936 + 28 + 15 + 32 * 9, 575 + 32 * 3, lambda: viva(850, 300), 'elegido de nuevo')
+insistir(1447, 526, lambda: not viva(1005, 575), 'boton OK'); espera(True, 'OK lo deja'); d.foto('74-ok')
 tocar(1900, 692); d.foto('75-lista'); d.tecla('Escape'); listo(8)
 d.pedir('ui.menu.invoke', id='window.panel.gradientEditor'); listo(20); d.foto('76-panel')
 d.cerrar()
@@ -186,8 +195,12 @@ hacer('layer.newAdjustmentLayer.exposure', exposure=0.4); hacer('layer.createCli
 d.foto('50-capas'); hv = ventana('RZ Studio')[0] or ventana('retrato')[0]; print('ventana', hv, flush=True)
 if hv: acomodar(hv); time.sleep(12); d.foto('50-capas')
 def listo(seg=20):
-    # Esta maquina dibuja sin placa de video: la pantalla llega varios segundos despues que el programa.
-    for _ in range(seg // 4): d.pedir('ui.inspect'); time.sleep(4)
+    # Sin placa de video la pantalla muestra el cuadro anterior: se mueve el mouse un punto para que salgan cuadros nuevos.
+    p = (ctypes.c_long * 2)(); u32.GetCursorPos(p); x, y = p[0], p[1]
+    for _ in range(seg // 4):
+        for n in range(6): u32.SetCursorPos(x + n % 2, y); time.sleep(.6)
+        d.pedir('ui.inspect')
+    u32.SetCursorPos(x, y)
 r = hacer('type.create', x=60, y=460, text='Zona Vibes', size=90, color='#ffffff'); listo(); d.foto('54-texto')
 d.pedir('ui.menu.invoke', id='type.warpText'); listo(30); dl = d.dialogos(); d.foto('55-warp-abierto')
 ajustar(d, {'style': 'arcLower', 'bend': 35}); listo(); d.foto('56-warp-arc-lower')
