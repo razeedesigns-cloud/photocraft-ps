@@ -1,0 +1,100 @@
+# Tres casos que fallaban: ordenar capas, el Before de Camera Raw y guardar el degradado que trae un archivo.
+import json
+from pathlib import Path
+
+def armar(h, puerto, imagen):
+    d = h['App'](puerto, imagen); h['time'].sleep(2)
+    def hacer(c, **p):
+        r = d.pedir('engine.execute', command=c, params=p); assert r.get('ok') is not False, (c, r); return r.get('result') or {}
+    return d, hacer
+
+def probar_capas(h, puerto):
+    # Con fondo y un grupo abierto se arrastra con el mouse de Windows y se mira el documento, no la pantalla.
+    globals().update({k: h[k] for k in ('Image', 'u32', 'ctypes', 'P', 'time', 'ventana', 'acomodar', 'CAP')})
+    f = Path('tira.png').resolve(); Image.new('RGB', (900, 300), (40, 90, 160)).save(f)
+    d, hacer = armar(h, puerto, str(f))
+    def nueva(n): return hacer('layer.new.layer', name=n)['layer']
+    def grupo(n): return hacer('layer.new.group', name=n)['layer']
+    ids = {'C': nueva('C'), 'B': nueva('B'), 'G': grupo('G')}
+    for n in range(1, 7): ids[f'g{n}'] = nueva(f'g{n}'); hacer('layer.moveTo', layer=ids[f'g{n}'], target=ids['G'], position='into')
+    ids['E'] = grupo('E'); hacer('layer.moveTo', layer=ids['E'], target=ids['G'], position='above')
+    ids['A'] = nueva('A'); hacer('layer.moveTo', layer=ids['A'], target=ids['E'], position='above')
+    hv = ventana('RZ Studio')[0]; acomodar(hv); o = (ctypes.c_long * 2)(); u32.ClientToScreen(P(hv), o); OX, OY = o[0], o[1]
+    por_id = {v: k for k, v in ids.items()}
+    def orden():  # de arriba hacia abajo: nombre, o (grupo, lo que tiene adentro)
+        def nivel(l): return [(x['name'], nivel(x.get('children') or x.get('layers') or [])) if x['name'] in 'GE' else x['name'] for x in l]
+        return nivel(hacer('document.inspect')['layers'])
+    def lugares():  # alto de cada fila: 37 una capa, 22.5 un grupo
+        y, r = 205, {}
+        def nivel(l):
+            nonlocal y
+            for x in l:
+                n, alto = (x, 37) if isinstance(x, str) else (x[0], 22.5); r[n] = (y, y + alto); y += alto
+                if not isinstance(x, str): nivel(x[1])
+        nivel(orden()); return r
+    def activa(): return por_id.get(hacer('document.inspect').get('activeLayer'), 'Background')
+    def confirmar(n): a, b = lugares()[n]; d.pedir('ui.click', x=230, y=(a + b) / 2); time.sleep(1.2); assert activa() == n, ('fila corrida', n, activa())
+    def arrastrar(y, hasta):
+        u32.SetCursorPos(OX + 230, OY + int(y)); time.sleep(1); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.6)
+        for i in range(1, 11): u32.SetCursorPos(OX + 230 + i % 2, OY + int(y + (hasta - y) * i / 10)); time.sleep(.25)
+        time.sleep(1.5); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(2.5)
+    medio = lambda n: sum(lugares()[n]) / 2; res = {}; top = lambda o: [x if isinstance(x, str) else x[0] for x in o]
+    def caso(que, y, hasta, bien):
+        arrastrar(y, hasta); o = orden(); res[que] = bool(bien(o)); print('CAPAS', que, 'BIEN' if res[que] else 'MAL', o, flush=True)
+    print('CAPAS inicio', orden(), flush=True); confirmar('A'); confirmar('g3'); confirmar('B')
+    caso('A entre B y C', medio('A'), lugares()['C'][0] + 3, lambda o: top(o)[-4:] == ['B', 'A', 'C', 'Background'])
+    caso('A al grupo vacio', medio('A'), medio('E'), lambda o: ('E', ['A']) in o)
+    caso('g3 fuera, sobre el fondo', medio('g3'), lugares()['Background'][0] + 3, lambda o: top(o)[-2:] == ['g3', 'Background'])
+    caso('nada queda debajo del fondo', medio('B'), lugares()['Background'][1] + 60, lambda o: top(o)[-1] == 'Background' and 'B' in top(o))
+    d.pedir('ui.screenshot', path=str(CAP / '81-capas-fin.png')); d.cerrar(); return res
+
+def probar_before(h, puerto):
+    # Camera Raw dos veces con el documento cambiado en el medio: Before tiene que ser el documento de ahora.
+    globals().update({k: h[k] for k in ('Image', 'ImageGrab', 'u32', 'ctypes', 'P', 'time', 'ventana', 'cliente', 'ajustar', 'CAP')})
+    f = Path('naranja.png').resolve(); Image.new('RGB', (600, 500), (230, 110, 30)).save(f); d, hacer = armar(h, puerto, str(f)); res = {}
+    for vez, quiero in (('primera', (230, 110, 30)), ('segunda', (25, 145, 225))):
+        r = d.pedir('ui.menu.invoke', id='filter.cameraRaw'); time.sleep(6); w = ventana('RAW Develop')[0]; assert w, r
+        u32.SetWindowPos(P(w), None, 0, 0, 1300, 800, 4); u32.SetForegroundWindow(P(w)); time.sleep(3); ajustar(d, {'compare': True, 'exposure': 1.5})
+        x0, y0, an, al = cliente(w); punto = (x0 + (an - 310) // 4, y0 + 39 + (al - 39 - 100) // 2); visto = None
+        for _ in range(20):
+            for n in range(4): u32.SetCursorPos(punto[0] + n, punto[1]); time.sleep(.5)
+            visto = ImageGrab.grab().convert('RGB').getpixel((punto[0] + 40, punto[1]))
+            if all(abs(a - b) < 14 for a, b in zip(visto, quiero)): break
+        res[vez] = all(abs(a - b) < 14 for a, b in zip(visto, quiero)); print('BEFORE', vez, 'BIEN' if res[vez] else 'MAL', visto, 'esperado', quiero, flush=True)
+        ImageGrab.grab().save(CAP / f'85-before-{vez}.png')
+        i = (d.pedir('ui.inspect')['result'].get('dialogs') or [{}])[0]; d.pedir('ui.dialog.cancel', dialog=str(i.get('dialog') or i.get('id'))); time.sleep(4)
+        if vez == 'primera': hacer('image.adjustments.invert'); time.sleep(1)
+    d.cerrar(); return res
+
+def probar_estilo(h, puerto):
+    # El degradado de un Layer Style: clic en la barra, New, y tiene que quedar en My Gradients. La capa esta oculta para que nada mas tenga esos colores.
+    globals().update({k: h[k] for k in ('Image', 'u32', 'ctypes', 'P', 'time', 'ventana', 'acomodar', 'CAP')})
+    f = Path('tira.png').resolve(); Image.new('RGB', (900, 300), (90, 90, 90)).save(f); d, hacer = armar(h, puerto, str(f))
+    capa = hacer('layer.new.layer', name='Dorado')['layer']; tonos = [[0, '#c8a03c'], [.3, '#4a2e12'], [.6, '#f4e6a8'], [1, '#30c0d0']]
+    hacer('layer.layerStyle.gradientOverlay', layer=capa, stops=tonos, method='perceptual')
+    hv = ventana('RZ Studio')[0]; acomodar(hv); o = (ctypes.c_long * 2)(); u32.ClientToScreen(P(hv), o); OX, OY = o[0], o[1]
+    def dentro(nombre):
+        p = CAP / (nombre + '.png'); p.unlink(missing_ok=True)
+        for _ in range(4):
+            for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.1)
+            if d.pedir('ui.screenshot', path=str(p)).get('ok') is not False:
+                for _ in range(40):
+                    try: im = Image.open(p); im.load(); return im.convert('RGB')
+                    except Exception: time.sleep(.25)
+        raise AssertionError('sin captura ' + nombre)
+    def tocar(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.1); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(2)
+    def grupos(): return {g['name']: [p['name'] for p in g['presets']] for g in hacer('gradient.presets.list')['groups']}
+    d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); time.sleep(3); im = dentro('90-estilo'); px = im.load(); w, a = im.size
+    cerca = lambda p, q: all(abs(m - n) < 9 for m, n in zip(p, q)); barra = None
+    for y in range(80, a - 80, 4):
+        for x in range(440, 1400):
+            if cerca(px[x, y], (200, 160, 60)) and not cerca(px[x - 2, y], (200, 160, 60)) and cerca(px[x + 131, y], (48, 192, 208)): barra = (x + 66, y + 6); break
+        if barra: break
+    print('ESTILO barra', barra, flush=True)
+    if not barra: d.cerrar(); return {'barra': False}
+    tocar(*barra); im = dentro('91-editor'); antes = grupos(); res = {'barra': True, 'antes': 'My Gradients' not in antes}
+    nuevo = h.get('BOTON_NEW'); print('ESTILO dialogos', json.dumps(d.pedir('ui.inspect')['result'].get('dialogs'))[:600], flush=True)
+    if nuevo:
+        tocar(*nuevo); dentro('92-guardado'); g = grupos(); print('ESTILO guardado', g.get('My Gradients'), flush=True); res['guardado'] = len(g.get('My Gradients') or []) == 1
+        lista = hacer('gradient.presets.list')['groups']; print('ESTILO preset', json.dumps([x for x in lista if x['name'] == 'My Gradients'])[:500], flush=True)
+    d.cerrar(); return res

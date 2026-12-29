@@ -131,6 +131,12 @@ def recorrer(x, y0, y1, pre):
         if k and k not in vistos: vistos[k] = y; dibujar_puntero(k, f'{pre}-{len(vistos)}-y{y}')
     print('RECORRIDO', pre, vistos, 'estado', puntero.f, flush=True); return vistos
 def acomodar(h, w=1920, a=1040): u32.SetWindowPos(P(h), None, 0, 0, w, a, 4); u32.SetForegroundWindow(P(h)); time.sleep(4)
+# ---- Los errores que se corrigieron no pueden volver: el Before de Camera Raw, el orden de capas y el degradado de un archivo.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import capas
+for n, prueba in enumerate((capas.probar_before, capas.probar_capas, capas.probar_estilo)):
+    r = prueba(globals(), 7920 + n); print('CAPAS RESULTADO', prueba.__name__, r, flush=True); assert all(r.values()), (prueba.__name__, r)
+
 # ---- Editor de degradados: el pack en su carpeta, la ventana desde Propiedades y el panel de la herramienta.
 import colorsys
 d = App(7906, retrato()); time.sleep(2)
