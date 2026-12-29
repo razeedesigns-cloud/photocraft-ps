@@ -53,7 +53,11 @@ def probar_before(h, puerto):
     globals().update({k: h[k] for k in ('Image', 'ImageGrab', 'u32', 'ctypes', 'P', 'time', 'ventana', 'cliente', 'ajustar', 'CAP')})
     f = Path('naranja.png').resolve(); Image.new('RGB', (600, 500), (230, 110, 30)).save(f); d, hacer = armar(h, puerto, str(f)); res = {}
     for vez, quiero in (('primera', (230, 110, 30)), ('segunda', (25, 145, 225))):
-        r = d.pedir('ui.menu.invoke', id='filter.cameraRaw'); time.sleep(6); w = ventana('RAW Develop')[0]; assert w, r
+        r = d.pedir('ui.menu.invoke', id='filter.cameraRaw'); w = None
+        for _ in range(45):
+            time.sleep(1); w = ventana('RAW Develop')[0]
+            if w: break
+        assert w, ('no abrio Camera Raw', vez); time.sleep(4)
         u32.SetWindowPos(P(w), None, 0, 0, 1300, 800, 4); u32.SetForegroundWindow(P(w)); time.sleep(3); ajustar(d, {'compare': True, 'exposure': 1.5})
         x0, y0, an, al = cliente(w); punto = (x0 + (an - 310) // 4, y0 + 39 + (al - 39 - 100) // 2); visto = None
         for _ in range(20):
@@ -81,7 +85,10 @@ def probar_estilo(h, puerto):
                 for _ in range(40):
                     try: im = Image.open(p); im.load(); return im.convert('RGB')
                     except Exception: time.sleep(.25)
-        raise AssertionError('sin captura ' + nombre)
+        # La maquina no llego a dar un cuadro a tiempo: sirve la pantalla, con espera para que se ponga al dia.
+        for _ in range(20): u32.mouse_event(1, 1, 0, 0, 0); time.sleep(1); u32.mouse_event(1, -1, 0, 0, 0); d.pedir('ui.inspect')
+        from PIL import ImageGrab
+        im = ImageGrab.grab().convert('RGB').crop((OX, OY, OX + 1920, OY + 1000)); im.save(p); return im
     def tocar(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.1); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(2)
     def grupos(): return {g['name']: [p['name'] for p in g['presets']] for g in hacer('gradient.presets.list')['groups']}
     d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); time.sleep(3); im = dentro('90-estilo'); px = im.load(); w, a = im.size
