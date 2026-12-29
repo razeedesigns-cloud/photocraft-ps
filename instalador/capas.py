@@ -77,30 +77,32 @@ def probar_estilo(h, puerto):
     capa = hacer('layer.new.layer', name='Dorado')['layer']; tonos = [[0, '#c8a03c'], [.3, '#4a2e12'], [.6, '#f4e6a8'], [1, '#30c0d0']]
     hacer('layer.layerStyle.gradientOverlay', layer=capa, stops=tonos, method='perceptual')
     hv = ventana('RZ Studio')[0]; acomodar(hv); o = (ctypes.c_long * 2)(); u32.ClientToScreen(P(hv), o); OX, OY = o[0], o[1]
-    def dentro(nombre):
-        p = CAP / (nombre + '.png'); p.unlink(missing_ok=True)
-        for _ in range(8):
-            for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.1)
-            if d.pedir('ui.screenshot', path=str(p)).get('ok') is not False:
-                for _ in range(40):
-                    try: im = Image.open(p); im.load(); return im.convert('RGB')
-                    except Exception: time.sleep(.25)
-        raise AssertionError('sin captura: maquina demasiado lenta para medir clics')
+    from PIL import ImageGrab
+    cerca = lambda p, q: all(abs(m - n) < 9 for m, n in zip(p, q))
+    def buscar(ancho):
+        # La barra con los cuatro colores del degradado: 131 puntos en el Layer Style, 416 en el Gradient Editor.
+        for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.2)
+        im = ImageGrab.grab().convert('RGB').crop((OX, OY, OX + 1900, OY + 1000)); px = im.load()
+        for y in range(80, 920, 4):
+            for x in range(440, 1300):
+                if cerca(px[x, y], (200, 160, 60)) and not cerca(px[x - 2, y], (200, 160, 60)):
+                    if any(cerca(px[x + ancho + k, y], (48, 192, 208)) and not cerca(px[x + ancho + k + 5, y], (48, 192, 208)) for k in (-3, -1, 0, 1, 3)): return im, (x, y)
+        return im, None
+    def esperar(ancho, nombre, seg=60):
+        t = time.time()
+        while True:
+            im, lugar = buscar(ancho)
+            if lugar or time.time() - t > seg: im.save(CAP / (nombre + '.png')); print('ESTILO', nombre, lugar, round(time.time() - t, 1), flush=True); return lugar
+            d.pedir('ui.inspect'); time.sleep(1)
     # Por el canal del programa: con cuadros de mas de 0,8 s un clic del mouse no cuenta como clic.
     def tocar(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); d.pedir('ui.click', x=int(x), y=int(y)); time.sleep(3)
-    d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); time.sleep(3); im = dentro('90-estilo'); px = im.load(); w, a = im.size
-    cerca = lambda p, q: all(abs(m - n) < 9 for m, n in zip(p, q)); barra = None
-    for y in range(80, a - 80, 4):
-        for x in range(440, 1400):
-            if cerca(px[x, y], (200, 160, 60)) and not cerca(px[x - 2, y], (200, 160, 60)) and cerca(px[x + 131, y], (48, 192, 208)): barra = (x + 66, y + 6); break
-        if barra: break
-    print('ESTILO barra', barra, flush=True)
-    if not barra: d.cerrar(); return {'barra': False}
-    tocar(*barra); im = dentro('91-editor'); res = {'barra': True}
+    d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); barra = esperar(131, '90-estilo'); res = {'barra': bool(barra)}
+    if not barra: d.cerrar(); return res
+    tocar(barra[0] + 60, barra[1] + 6); editor = esperar(416, '91-editor'); res['editor'] = bool(editor)
+    if not editor: d.cerrar(); return res
     # El nombre se escribe y New guarda; despues se cierran las dos ventanas con Escape.
-    ox, oy = barra[0] - 962, 0
-    d.pedir('ui.type', text='Dorado del archivo'); time.sleep(2); dentro('92-nombre')
-    tocar(1082 + ox, 546); dentro('93-guardado')
+    d.pedir('ui.type', text='Dorado del archivo'); time.sleep(8); buscar(416)[0].save(CAP / '92-nombre.png')
+    tocar(editor[0] + 385, editor[1] - 102); time.sleep(8); buscar(416)[0].save(CAP / '93-guardado.png')
     for _ in range(4):
         if not d.pedir('ui.inspect')['result'].get('dialogs'): break
         d.tecla('Escape'); time.sleep(2)

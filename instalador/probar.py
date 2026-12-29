@@ -156,23 +156,19 @@ hv = ventana('RZ Studio')[0]
 if hv: acomodar(hv)
 listo(16); d.foto('70-propiedades')
 
-# La pantalla de esta maquina muestra cuadros viejos: el estado se mira en la captura que saca el propio programa.
+# Esta maquina muestra un cuadro cada tanto: cada accion se hace una sola vez y se espera hasta 60 s a ver el resultado.
 o = (ctypes.c_long * 2)(); u32.ClientToScreen(P(hv), o); OX, OY = o[0], o[1]
 def dentro(nombre):
-    f = (CAP / (nombre + '.png')).resolve(); f.unlink(missing_ok=True)
-    for intento in range(8):
-        # Mover el mouse un punto pide un cuadro nuevo; el clic que se prueba no se repite.
-        for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.1)
-        r = d.pedir('ui.screenshot', path=str(f))
-        if r.get('ok') is False: print('CAPTURA intento', intento + 1, r.get('error'), flush=True); continue
-        for _ in range(40):
-            try: im = Image.open(f); im.load(); return im.convert('RGB')
-            except Exception: time.sleep(.25)
-    raise AssertionError('sin captura ' + nombre)
+    for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.2)
+    im = ImageGrab.grab().convert('RGB').crop((OX, OY, OX + 1910, OY + 1030)); im.save(CAP / (nombre + '.png')); return im
 def colorido(im, x, y): p = im.getpixel((x - OX, y - OY)); return max(p) - min(p) > 25
 def paso(que, hace, nombre, ventana_, color_):
-    hace(); time.sleep(1); im = dentro(nombre); r = (colorido(im, 936 + 43 + 32 * 8, 575), colorido(im, 850, 300))  # miniatura fuera de la imagen; imagen
-    print('DEGRADADO', que, 'ventana', r[0], 'color', r[1], flush=True); assert r == (ventana_, color_), que
+    hace(); t = time.time()
+    while True:
+        im = dentro(nombre); r = (colorido(im, 936 + 43 + 32 * 11, 575), colorido(im, 850, 300))  # miniatura fuera de la imagen; imagen
+        if r == (ventana_, color_) or time.time() - t > 60: break
+        d.pedir('ui.inspect'); time.sleep(1)
+    print('DEGRADADO', que, 'ventana', r[0], 'color', r[1], 'en', round(time.time() - t, 1), 's', flush=True); assert r == (ventana_, color_), que
 # Por el canal del programa: con cuadros de mas de 0,8 s un clic del mouse no cuenta como clic.
 def tocar(x, y): u32.SetCursorPos(int(x), int(y)); time.sleep(1); d.pedir('ui.click', x=int(x) - OX, y=int(y) - OY); time.sleep(2)
 BARRA, OTRA = (1700, 692), (936 + 28 + 15 + 32 * 9, 575 + 32 * 3)
@@ -186,8 +182,8 @@ paso('Escape restaura', lambda: d.tecla('Escape'), '74-escape', False, False)
 paso('abre otra vez', lambda: tocar(*BARRA), '74-tercera', True, False)
 paso('elige', lambda: tocar(*OTRA), '74-elige', True, True)
 paso('OK lo deja', lambda: tocar(1447, 526), '74-ok', False, True)
-tocar(1900, 692); time.sleep(2); dentro('75-lista'); d.tecla('Escape')
-d.pedir('ui.menu.invoke', id='window.panel.gradientEditor'); time.sleep(3); dentro('76-panel')
+tocar(1900, 692); time.sleep(12); dentro('75-lista'); d.tecla('Escape')
+d.pedir('ui.menu.invoke', id='window.panel.gradientEditor'); time.sleep(12); dentro('76-panel')
 d.cerrar()
 
 d = App(7905, retrato()); time.sleep(2)
