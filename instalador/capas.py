@@ -90,7 +90,6 @@ def probar_estilo(h, puerto):
         from PIL import ImageGrab
         im = ImageGrab.grab().convert('RGB').crop((OX, OY, OX + 1920, OY + 1000)); im.save(p); return im
     def tocar(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.1); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(2)
-    def grupos(): return {g['name']: [p['name'] for p in g['presets']] for g in hacer('gradient.presets.list')['groups']}
     d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); time.sleep(3); im = dentro('90-estilo'); px = im.load(); w, a = im.size
     cerca = lambda p, q: all(abs(m - n) < 9 for m, n in zip(p, q)); barra = None
     for y in range(80, a - 80, 4):
@@ -99,9 +98,17 @@ def probar_estilo(h, puerto):
         if barra: break
     print('ESTILO barra', barra, flush=True)
     if not barra: d.cerrar(); return {'barra': False}
-    tocar(*barra); im = dentro('91-editor'); antes = grupos(); res = {'barra': True, 'antes': 'My Gradients' not in antes}
-    nuevo = h.get('BOTON_NEW'); print('ESTILO dialogos', json.dumps(d.pedir('ui.inspect')['result'].get('dialogs'))[:600], flush=True)
-    if nuevo:
-        tocar(*nuevo); dentro('92-guardado'); g = grupos(); print('ESTILO guardado', g.get('My Gradients'), flush=True); res['guardado'] = len(g.get('My Gradients') or []) == 1
-        lista = hacer('gradient.presets.list')['groups']; print('ESTILO preset', json.dumps([x for x in lista if x['name'] == 'My Gradients'])[:500], flush=True)
+    tocar(*barra); im = dentro('91-editor'); res = {'barra': True}
+    # El nombre se escribe y New guarda; despues se cierran las dos ventanas con Escape.
+    ox, oy = barra[0] - 962, 0
+    d.pedir('ui.type', text='Dorado del archivo'); time.sleep(2); dentro('92-nombre')
+    tocar(1082 + ox, 546); dentro('93-guardado')
+    for _ in range(4):
+        if not d.pedir('ui.inspect')['result'].get('dialogs'): break
+        d.tecla('Escape'); time.sleep(2)
+    lista = [x for x in hacer('gradient.presets.list')['groups'] if x['name'] == 'My Gradients']; print('ESTILO guardado', json.dumps(lista)[:600], flush=True)
+    hay = lista and lista[0]['presets'] or [{}]; res['nombre'] = hay[-1].get('name') == 'Dorado del archivo'
+    puntos = [[round(t, 2), c] for t, c in hay[-1].get('stops', [])]; res['colores'] = puntos == [[float(t), c] for t, c in tonos]
+    time.sleep(6); d.cerrar(); d, hacer = armar(h, puerto + 40, str(f))
+    res['sigue al reabrir'] = any(x['name'] == 'My Gradients' and any(q['name'] == 'Dorado del archivo' for q in x['presets']) for x in hacer('gradient.presets.list')['groups'])
     d.cerrar(); return res
