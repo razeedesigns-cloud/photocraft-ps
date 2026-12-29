@@ -8,6 +8,11 @@ Qué cambió en cada actualización, de la más nueva a la más vieja. Los horar
 
 Todavía no está en el instalador.
 
+### Corregido
+- Un clic rápido podía perderse cuando el documento era pesado y el programa tardaba en redibujar.
+
+## 29 de diciembre de 2026, 07:51
+
 ### Agregado
 - El degradado del Layer Style (Gradient Overlay) abre la ventana Gradient Editor, con las miniaturas, el nombre y New: así se guarda el degradado que trae un archivo descargado. También edita la opacidad de cada punto.
 - Guardar como preset el degradado de una capa de relleno.
