@@ -85,10 +85,7 @@ def probar_estilo(h, puerto):
                 for _ in range(40):
                     try: im = Image.open(p); im.load(); return im.convert('RGB')
                     except Exception: time.sleep(.25)
-        # La maquina no llego a dar un cuadro a tiempo: sirve la pantalla, con espera para que se ponga al dia.
-        for _ in range(20): u32.mouse_event(1, 1, 0, 0, 0); time.sleep(1); u32.mouse_event(1, -1, 0, 0, 0); d.pedir('ui.inspect')
-        from PIL import ImageGrab
-        im = ImageGrab.grab().convert('RGB').crop((OX, OY, OX + 1920, OY + 1000)); im.save(p); return im
+        raise AssertionError('sin captura: maquina demasiado lenta para medir clics')
     def tocar(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.1); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(2)
     d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); time.sleep(3); im = dentro('90-estilo'); px = im.load(); w, a = im.size
     cerca = lambda p, q: all(abs(m - n) < 9 for m, n in zip(p, q)); barra = None
