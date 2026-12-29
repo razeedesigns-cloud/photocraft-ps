@@ -4,9 +4,7 @@ Qué cambió en cada actualización, de la más nueva a la más vieja. Los horar
 
 **Descargar la última versión:** [Instalador-PhotoCraft-PS.exe](https://github.com/razeedesigns-cloud/photocraft-ps/releases/latest/download/Instalador-PhotoCraft-PS.exe)
 
-## En preparación
-
-Todavía no está en el instalador.
+## 28 de diciembre de 2026, 22:52
 
 ### Agregado
 - Ventana Gradient Editor para el mapa de degradado, con todos los degradados en miniatura dentro de sus carpetas. Los packs importados aparecen primero.
