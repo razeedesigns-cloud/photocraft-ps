@@ -590,7 +590,7 @@ index 78e2b9a..438694c 100644
                  let r = curves_preset_ask(app, id, row);
                  preset_report(app, r);
 diff --git a/crates/ui-egui/src/dialogs/adjust_editors.rs b/crates/ui-egui/src/dialogs/adjust_editors.rs
-index 3de29be..1561268 100644
+index 3de29be..109378a 100644
 --- a/crates/ui-egui/src/dialogs/adjust_editors.rs
 +++ b/crates/ui-egui/src/dialogs/adjust_editors.rs
 @@ -14,7 +14,7 @@ use photocraft_engine::presets::PresetsExt;
@@ -635,14 +635,14 @@ index 3de29be..1561268 100644
              } else {
                  color_requested.map(|stop| {
                      let mut request = ColorRequest::new(format!("{GRADIENT_STOP_KEY}{}", stop.index), stop.request.color);
-@@ -597,7 +607,23 @@ pub fn swatches(app: &PhotocraftApp) -> [[f32; 3]; 2] {
+@@ -597,7 +607,27 @@ pub fn swatches(app: &PhotocraftApp) -> [[f32; 3]; 2] {
      [c(app.session.tools.foreground), c(app.session.tools.background)]
  }
  
 -/// The session's gradient presets as the Gradient Map picker takes them: colour stops only, the Foreground and
 +/// Keeps `stops` as a gradient preset called `name` in the user's own folder.
-+pub(crate) fn new_gradient_preset(app: &mut PhotocraftApp, name: &str, stops: &GradientStops) {
-+    let stops: Vec<Value> = stops
++pub(crate) fn new_gradient_preset(app: &mut PhotocraftApp, name: &str, gradient: &GradientStops) {
++    let stops: Vec<Value> = gradient
 +        .color
 +        .iter()
 +        .map(|stop| {
@@ -650,7 +650,11 @@ index 3de29be..1561268 100644
 +            json!([stop.location, format!("#{r:02x}{g:02x}{b:02x}")])
 +        })
 +        .collect();
-+    if let Err(error) = app.run("gradient.presets.new", json!({"name": name, "group": tl!("My Gradients"), "stops": stops})) {
++    let mut preset = json!({"name": name, "group": tl!("My Gradients"), "stops": stops});
++    if gradient.opacity.iter().any(|stop| stop.opacity < 1.0) {
++        preset["transparency"] = gradient.opacity.iter().map(|stop| json!([stop.location, f64::from(stop.opacity) * 100.0])).collect();
++    }
++    if let Err(error) = app.run("gradient.presets.new", preset) {
 +        app.ui.status = error;
 +        app.ui.status_error = true;
 +    }
@@ -660,7 +664,7 @@ index 3de29be..1561268 100644
  /// Background stops resolved to the current swatches. Converted once when the dialog opens.
  pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
      let [foreground, background] = swatches(app);
-@@ -606,10 +632,15 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
+@@ -606,10 +636,15 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
          StopColor::Background => background,
          StopColor::Rgb(rgb) => *rgb,
      };
@@ -680,7 +684,7 @@ index 3de29be..1561268 100644
          .map(|group| {
              let items = group
                  .items
-@@ -619,7 +650,8 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
+@@ -619,7 +654,8 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
                          let [r, g, b] = resolved(color);
                          ColorStop::new(*at, Srgba::rgb(r, g, b))
                      });
@@ -942,6 +946,208 @@ index a0e4af0..403dde7 100644
          if key == "edit.definePattern" {
              dialog = dialog.shaped(|dialog| dialog.button_place(craft::ui::dialog::ButtonPlace::Side));
          }
+diff --git a/crates/ui-egui/src/dialogs/layer_style.rs b/crates/ui-egui/src/dialogs/layer_style.rs
+index c9af77a..264d8ef 100644
+--- a/crates/ui-egui/src/dialogs/layer_style.rs
++++ b/crates/ui-egui/src/dialogs/layer_style.rs
+@@ -50,6 +50,7 @@ mod contour;
+ mod drop_shadow_last_values_tests;
+ #[cfg(test)]
+ mod effect_blend_separators_tests;
++mod gradient_editor;
+ mod gradient_field;
+ #[cfg(test)]
+ mod gradient_method_tests;
+@@ -547,7 +548,6 @@ pub fn open(app: &mut PhotocraftApp, select: Option<&str>) -> Option<DialogId> {
+         .user_contours(contour::user_contours(app))
+         .sampler(contour::sampler)
+         .style_presets(style_presets(app))
+-        .gradient_presets(gradient_presets(app))
+         .preview_thumb(preview_thumb(app))
+         .canvas(crate::canvas::document_display::CanvasHost::primary(app, idx).canvas_id());
+     let id = app.framework.dialogs.open(hosted);
+@@ -776,21 +776,6 @@ fn pattern_row(id: &str, name: &str, depth: usize, inputs: &PatternPresets) -> P
+     }
+ }
+ 
+-/// The Gradients panel's presets resolved with the tool colours, for the Gradient field's select.
+-fn gradient_presets(app: &PhotocraftApp) -> Vec<(String, GradientStops)> {
+-    let (fg, bg) = (app.session.tools.foreground, app.session.tools.background);
+-    app.session
+-        .presets()
+-        .gradients
+-        .iter()
+-        .flat_map(|g| g.items.iter())
+-        .filter_map(|p| {
+-            let (stops, opacity) = p.fill_stops(fg, bg);
+-            (stops.len() >= 2).then(|| (p.name.clone(), gradient_field::stops_of_doc(&stops, &opacity)))
+-        })
+-        .collect()
+-}
+-
+ /// What the Styles page's presets are built from: each style group's name and its styles' names, and the library the
+ /// thumbnails draw from, as the app held them when the dialog opened.
+ #[derive(craft::ui::contract::MemoProps)]
+@@ -967,6 +952,15 @@ pub(crate) enum Child {
+         /// The contour it opened with.
+         initial: craft::imaging::layer_style::Contour,
+     },
++    /// A Gradient Editor over the gradient `request` names.
++    Gradient {
++        /// The editor's dialog id.
++        id: DialogId,
++        /// The request it opened with.
++        request: craft::imaging::ui::layer_style::GradientRequest,
++        /// The colour picker open over the editor, and the colour stop it is for.
++        picker: Option<(DialogId, usize)>,
++    },
+ }
+ 
+ /// The child of the Layer Style dialog `parent`.
+@@ -979,6 +973,11 @@ fn take_child(app: &mut PhotocraftApp, parent: DialogId) -> Option<Child> {
+     if app.layer_style_child.as_ref().is_some_and(|(p, _)| *p == parent) { app.layer_style_child.take().map(|(_, c)| c) } else { None }
+ }
+ 
++/// The gradient presets changed (an import): the Gradient Editor open over the dialog shows them.
++pub(crate) fn gradients_changed(app: &mut PhotocraftApp) {
++    gradient_editor::refresh(app);
++}
++
+ /// The Layer Style dialog `parent` closed: its child goes with it.
+ fn discard_child(app: &mut PhotocraftApp, parent: DialogId) {
+     match take_child(app, parent) {
+@@ -987,6 +986,7 @@ fn discard_child(app: &mut PhotocraftApp, parent: DialogId) {
+             color_picker::release_dropper(app, id);
+         }
+         Some(Child::Editor { id, .. }) => drop(app.framework.dialogs.take_by_id::<ContourEditorDialog>(id)),
++        Some(Child::Gradient { id, picker, .. }) => gradient_editor::discard(app, id, picker),
+         None => {}
+     }
+ }
+@@ -1046,11 +1046,13 @@ pub(crate) fn take(app: &mut PhotocraftApp, ctx: &egui::Context) {
+             LayerStyleAsk::ResetToDefault(instance) => reset_to_default(app, id, instance),
+             LayerStyleAsk::Contour(action) => contour::library_action(app, action),
+             LayerStyleAsk::EditContour(request) => contour::open_editor(app, id, request),
++            LayerStyleAsk::EditGradient(request) => gradient_editor::open(app, id, request),
+             _ => {}
+         }
+     }
+     color_picker::answered(app, id);
+     contour::answered(app, id);
++    gradient_editor::answered(app, id);
+ }
+ 
+ /// OK: replaces the layer's effects with the style's, as one history step.
+diff --git a/crates/ui-egui/src/dialogs/layer_style/gradient_editor.rs b/crates/ui-egui/src/dialogs/layer_style/gradient_editor.rs
+new file mode 100644
+index 0000000..e39aea0
+--- /dev/null
++++ b/crates/ui-egui/src/dialogs/layer_style/gradient_editor.rs
+@@ -0,0 +1,104 @@
++//! The Gradient Editor opened over a Gradient Overlay's gradient as a child of the Layer Style dialog: a file's own
++//! gradient is kept as a preset with New, and a preset taken for the effect with a click.
++
++use craft::color_ui::gradient::GradientStops;
++use craft::color_ui::ui::{ColorPickerDialog, ColorPickerResult};
++use craft::draw::ui::gradient::GradientEditorDialog;
++use craft::imaging::ui::layer_style::{GradientRequest, HostedLayerStyle};
++use craft::ui::dialog::{DialogId, DialogResult};
++
++use super::{Child, child_of, take_child};
++use crate::PhotocraftApp;
++use crate::dialogs::adjust_editors::{gradient_presets, new_gradient_preset};
++
++/// Opens the Gradient Editor on `request` as a child of the Layer Style dialog `parent`.
++pub(super) fn open(app: &mut PhotocraftApp, parent: DialogId, request: GradientRequest) {
++    if child_of(app, parent).is_some() {
++        return;
++    }
++    let smoothness = request.smoothness.map(|percent| (percent / 100.0) as f32);
++    let editor = GradientEditorDialog::new(request.stops.clone(), smoothness, gradient_presets(app));
++    let id = app.framework.dialogs.open_child(editor, parent);
++    app.layer_style_child = Some((parent, Child::Gradient { id, request, picker: None }));
++}
++
++/// Once per pass: while the editor is open its edits are the draft's gradient (the preview follows) and its asks are
++/// answered; when it is gone, OK keeps its gradient and Cancel puts back the one it opened with.
++pub(super) fn answered(app: &mut PhotocraftApp, parent: DialogId) {
++    let Some(Child::Gradient { id, request, picker }) = child_of(app, parent).cloned() else { return };
++    if let Some((pick, index)) = picker {
++        picked(app, parent, id, pick, index);
++    }
++    let Some(editor) = app.framework.dialogs.get_mut_by_id::<GradientEditorDialog>(id) else {
++        take_child(app, parent);
++        if let Some((pick, _)) = picker {
++            drop(app.framework.dialogs.take_by_id::<ColorPickerDialog>(pick));
++        }
++        match app.framework.dialogs.take_by_id::<GradientEditorDialog>(id) {
++            Some(DialogResult::Ok((stops, smoothness))) => set(app, parent, &request.key, stops, smoothness),
++            _ => set(app, parent, &request.key, request.stops, request.smoothness.map(|percent| (percent / 100.0) as f32)),
++        }
++        return;
++    };
++    let live = editor.take_changed().then(|| (editor.stops().clone(), editor.smoothness()));
++    let kept = editor.take_new_preset().map(|name| (name, editor.stops().clone()));
++    let (import, color) = (editor.take_import(), editor.take_color());
++    if let Some((stops, smoothness)) = live {
++        set(app, parent, &request.key, stops, smoothness);
++    }
++    if let Some((name, stops)) = kept {
++        new_gradient_preset(app, &name, &stops);
++        refresh(app);
++    }
++    if import {
++        crate::preset_files_ui::import_gradients_dialog(app);
++    }
++    if let Some(stop) = color
++        && picker.is_none()
++    {
++        let dialog = ColorPickerDialog::from_request(stop.request).eyedropper(false).instance(id);
++        let pick = crate::dialogs::system_color_picker::open(app, dialog, Some(id));
++        app.layer_style_child = Some((parent, Child::Gradient { id, request, picker: Some((pick, stop.index)) }));
++    }
++}
++
++/// The colour picker `pick` over the editor `id`: its OK is the colour of stop `index`.
++fn picked(app: &mut PhotocraftApp, parent: DialogId, id: DialogId, pick: DialogId, index: usize) {
++    if app.framework.dialogs.get_by_id::<ColorPickerDialog>(pick).is_some() {
++        return;
++    }
++    if let Some((of, Child::Gradient { picker, .. })) = app.layer_style_child.as_mut()
++        && *of == parent
++    {
++        *picker = None;
++    }
++    if let Some(DialogResult::Ok(ColorPickerResult { picked, .. })) = app.framework.dialogs.take_by_id::<ColorPickerDialog>(pick)
++        && let Some(editor) = app.framework.dialogs.get_mut_by_id::<GradientEditorDialog>(id)
++    {
++        editor.set_stop_color(index, picked.color);
++    }
++}
++
++fn set(app: &mut PhotocraftApp, parent: DialogId, key: &str, stops: GradientStops, smoothness: Option<f32>) {
++    if let Some(dialog) = app.framework.dialogs.get_mut_by_id::<HostedLayerStyle>(parent) {
++        dialog.set_gradient(key, stops, smoothness.map(|part| f64::from(part * 100.0).round()));
++    }
++}
++
++/// Gives the Gradient Editor open over the Layer Style dialog the presets as they are now, after an import.
++pub(super) fn refresh(app: &mut PhotocraftApp) {
++    let Some((_, Child::Gradient { id, .. })) = app.layer_style_child.as_ref() else { return };
++    let id = *id;
++    let presets = gradient_presets(app);
++    if let Some(editor) = app.framework.dialogs.get_mut_by_id::<GradientEditorDialog>(id) {
++        editor.set_presets(presets);
++    }
++}
++
++/// The Layer Style dialog closed: the editor and its picker go with it.
++pub(super) fn discard(app: &mut PhotocraftApp, id: DialogId, picker: Option<(DialogId, usize)>) {
++    drop(app.framework.dialogs.take_by_id::<GradientEditorDialog>(id));
++    if let Some((pick, _)) = picker {
++        drop(app.framework.dialogs.take_by_id::<ColorPickerDialog>(pick));
++    }
++}
 diff --git a/crates/ui-egui/src/dialogs/new_doc_ui.rs b/crates/ui-egui/src/dialogs/new_doc_ui.rs
 index ec66502..7ad76c7 100644
 --- a/crates/ui-egui/src/dialogs/new_doc_ui.rs
@@ -963,6 +1169,49 @@ index ec66502..7ad76c7 100644
              .grey_create_on_empty_saved(true)
              .remember(WINDOW);
          if let Some(size) = clipboard {
+diff --git a/crates/ui-egui/src/dialogs/shared_picture.rs b/crates/ui-egui/src/dialogs/shared_picture.rs
+index 16c4c16..101772f 100644
+--- a/crates/ui-egui/src/dialogs/shared_picture.rs
++++ b/crates/ui-egui/src/dialogs/shared_picture.rs
+@@ -12,8 +12,12 @@ use egui::ColorImage;
+ /// How many writes the picture can still tell the damage of: a display's textures may lag a few passes behind.
+ const DAMAGE_RING: usize = 8;
+ 
++/// The last revision any picture took. A canvas keeps its textures under its own id, by revision, after a dialog closes:
++/// were every picture to count from one, the next opening's picture would read as the one already uploaded.
++static LAST_REVISION: AtomicU64 = AtomicU64::new(0);
++
+ /// A picture a background job writes and a display reads. The picture's revision moves on every write, so the
+-/// display re-reads without the app replacing its source.
++/// display re-reads without the app replacing its source; no two pictures of the process share one.
+ pub(crate) struct SharedPicture {
+     size: PixelSize,
+     revision: AtomicU64,
+@@ -42,7 +46,7 @@ impl SharedPicture {
+     }
+ 
+     fn record(&self, state: &mut State, rect: Option<PixelRect>) {
+-        let revision = self.revision.load(Ordering::Acquire) + 1;
++        let revision = LAST_REVISION.fetch_add(1, Ordering::AcqRel) + 1;
+         if state.damage.len() == DAMAGE_RING {
+             state.damage.pop_front();
+         }
+@@ -88,12 +92,10 @@ impl RasterSource for SharedPicture {
+             return Some(PixelRect::default());
+         }
+         let state = self.lock();
+-        // Every write after `since` must still be remembered.
+-        if state.damage.front()?.0 > since + 1 {
+-            return None;
+-        }
++        // The write `since` names must still be remembered, and be this picture's: then so is every write after it.
++        let shown = state.damage.iter().position(|(revision, _)| *revision == since)?;
+         let mut region: Option<PixelRect> = None;
+-        for (_, rect) in state.damage.iter().filter(|(revision, _)| *revision > since) {
++        for (_, rect) in state.damage.iter().skip(shown + 1) {
+             let rect = (*rect)?;
+             region = Some(region.map_or(rect, |so_far| so_far.union(&rect)));
+         }
 diff --git a/crates/ui-egui/src/dialogs/warp_text_ui.rs b/crates/ui-egui/src/dialogs/warp_text_ui.rs
 new file mode 100644
 index 0000000..a378d8b
@@ -1522,8 +1771,20 @@ index d3d4fcb..003ccf1 100644
              });
          });
      }
+diff --git a/crates/ui-egui/src/preset_files_ui.rs b/crates/ui-egui/src/preset_files_ui.rs
+index 2c4d367..2ee6759 100644
+--- a/crates/ui-egui/src/preset_files_ui.rs
++++ b/crates/ui-egui/src/preset_files_ui.rs
+@@ -64,6 +64,7 @@ pub(crate) fn import_gradients_dialog(app: &mut PhotocraftApp) {
+             return Err(tl!("Choose a gradient file (.grd).").into());
+         }
+         open(app, &name, &bytes).ok_or_else(|| tl!("Choose a gradient file (.grd).").to_string())??;
++        crate::dialogs::layer_style::gradients_changed(app);
+         Ok(Value::Null)
+     });
+     if let Err(error) = result
 diff --git a/crates/ui-egui/src/tools/gradient_ui/editor.rs b/crates/ui-egui/src/tools/gradient_ui/editor.rs
-index 8b06088..1224aa0 100644
+index 8b06088..f3889a5 100644
 --- a/crates/ui-egui/src/tools/gradient_ui/editor.rs
 +++ b/crates/ui-egui/src/tools/gradient_ui/editor.rs
 @@ -5,6 +5,7 @@ use craft::behavior::EditEvent;
@@ -1534,15 +1795,24 @@ index 8b06088..1224aa0 100644
  use craft::ui::buttons::Button;
  use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
  use craft::ui::display::{Shade, Text};
-@@ -18,6 +19,7 @@ use crate::{PhotocraftApp, color_picker_ui, panel_docking};
+@@ -18,8 +19,16 @@ use crate::{PhotocraftApp, color_picker_ui, panel_docking};
  /// The panel body: the selected gradient fill layer's rows, else the tool gradient's stop bar with Save As Preset and
  /// the Gradients panel.
  pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 +    presets(app, ui);
      if let Some(layer) = selected_gradient(app) {
          properties_panel::show(app, ui, &layer);
++        // The gradient a file came with is kept the same way as the tool's own.
++        let save = Button::new(tl!("Save As Preset")).tooltip(Label::from(tl!("Adds the current gradient to the Gradients panel").to_string())).show(ui);
++        if save.clicked()
++            && let Some(fill) = super::fill_of(&layer)
++        {
++            crate::dialogs::adjust_editors::new_gradient_preset(app, &layer.name, &stops::of_fill(fill));
++        }
          return;
-@@ -35,6 +37,32 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+     }
+     Text::new(tl!("The gradient the Gradient tool paints with").to_string()).shade(Shade::Muted).show(ui);
+@@ -35,6 +44,32 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
      });
  }
  

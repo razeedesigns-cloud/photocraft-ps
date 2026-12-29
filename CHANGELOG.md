@@ -4,6 +4,24 @@ Qué cambió en cada actualización, de la más nueva a la más vieja. Los horar
 
 **Descargar la última versión:** [Instalador-PhotoCraft-PS.exe](https://github.com/razeedesigns-cloud/photocraft-ps/releases/latest/download/Instalador-PhotoCraft-PS.exe)
 
+## En preparación
+
+Todavía no está en el instalador.
+
+### Agregado
+- El degradado del Layer Style (Gradient Overlay) abre la ventana Gradient Editor, con las miniaturas, el nombre y New: así se guarda el degradado que trae un archivo descargado. También edita la opacidad de cada punto.
+- Guardar como preset el degradado de una capa de relleno.
+
+### Corregido
+- Camera Raw: Before mostraba el diseño de la primera vez que se había abierto el filtro. Ahora muestra el actual.
+- Capas: con fondo y grupos o efectos abiertos, no se podía soltar una capa en buena parte de la lista.
+- Capas: no se podía soltar una capa dentro de un grupo vacío.
+- Capas: soltar sobre un grupo con los efectos abiertos dejaba la capa debajo del grupo en lugar de adentro.
+- Capas: soltar en el espacio vacío debajo de la lista ahora la deja al final, fuera de los grupos.
+
+### Cambiado
+- Al arrastrar una capa hasta el borde, la lista se desplaza mucho más rápido.
+
 ## 28 de diciembre de 2026, 22:52
 
 ### Agregado
