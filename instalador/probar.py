@@ -150,7 +150,17 @@ def tocar(x, y):
     u32.SetCursorPos(int(x), int(y)); time.sleep(4); u32.mouse_event(2, 0, 0, 0, 0); time.sleep(.05); u32.mouse_event(4, 0, 0, 0, 0); listo(20)
 def adj():
     r = d.pedir('engine.execute', command='layer.setAdjustment', params={'dither': False}); return r
-tocar(1700, 692); d.foto('71-editor')
+def viva(x, y):
+    p = ImageGrab.grab().convert('RGB').getpixel((x, y)); return max(p) - min(p) > 25
+def insistir(x, y, listo_si, que):
+    # Sin placa de video un cuadro puede tardar mas que el clic y perderlo: se repite, como haria una persona.
+    for n in range(6):
+        tocar(x, y)
+        for _ in range(6):
+            if listo_si(): print('DEGRADADO', que, 'al intento', n + 1, flush=True); listo(8); return
+            listo(4)
+    d.foto('79-fallo'); raise AssertionError(que)
+insistir(1700, 692, lambda: viva(1005, 575), 'ventana abierta'); d.foto('71-editor')
 def color():
     r, g, b = ImageGrab.grab().convert('RGB').getpixel((850, 300)); return (r, g, b), max(r, g, b) - min(r, g, b) > 25
 def espera(con_color, que):
@@ -160,7 +170,7 @@ def espera(con_color, que):
         listo(4)
     d.foto('79-fallo'); raise AssertionError(f'{que}: {c}')
 espera(False, 'antes')
-tocar(936 + 28 + 15 + 32 * 5, 575); espera(True, 'elegido'); d.foto('72-elegido')
+insistir(936 + 28 + 15 + 32 * 5, 575, lambda: viva(850, 300), 'elegido'); d.foto('72-elegido')
 tocar(936 + 28 + 15 + 32 * 9, 575 + 32 * 3); listo(24); d.foto('73-otro')
 u32.SetForegroundWindow(P(hv)); tecla_so(0x1B); espera(False, 'cancelado'); listo(12); d.foto('74-cancelado')
 tocar(1900, 692); d.foto('75-lista'); d.tecla('Escape'); listo(8)
