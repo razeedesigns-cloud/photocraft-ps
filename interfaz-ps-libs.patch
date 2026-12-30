@@ -37,7 +37,7 @@ index db5f1c8ee3..0e24416e12 100644
              ring_max: tokens.size.control.md,
 diff --git a/crates/draw/src/ui/gradient/map/editor_window.rs b/crates/draw/src/ui/gradient/map/editor_window.rs
 new file mode 100644
-index 0000000000..92414ce0d5
+index 0000000000..b6c4dc06af
 --- /dev/null
 +++ b/crates/draw/src/ui/gradient/map/editor_window.rs
 @@ -0,0 +1,383 @@
@@ -256,7 +256,7 @@ index 0000000000..92414ce0d5
 +        frame(ui, Rect::from_min_size(room.min, vec2(WIDTH, PRESETS)), words.presets.as_str(), &inks);
 +        let well = Rect::from_min_max(at(10.0, 20.0), at(WIDTH - 11.0, PRESETS - 11.0));
 +        let mut place = ui.new_child(UiBuilder::new().id_salt("gradient-editor-presets").max_rect(well));
-+        if let Some(key) = preset_grid(&mut place, self.presets, current, well.size()) {
++        if let Some(key) = preset_grid(&mut place, self.presets, current, well.size(), false) {
 +            out.picked = Some(key);
 +            editing.name = None;
 +            editing.stop = Some(StopRef::Color(0));
@@ -616,7 +616,7 @@ index 0000000000..a8651f42a9
 +    }
 +}
 diff --git a/crates/draw/src/ui/gradient/map/mod.rs b/crates/draw/src/ui/gradient/map/mod.rs
-index 273ba5eb9d..e26206b71a 100644
+index 273ba5eb9d..4720f950c8 100644
 --- a/crates/draw/src/ui/gradient/map/mod.rs
 +++ b/crates/draw/src/ui/gradient/map/mod.rs
 @@ -7,23 +7,27 @@
@@ -693,7 +693,7 @@ index 273ba5eb9d..e26206b71a 100644
  craft_ui::words! {
      /// The words of the Gradient Map editor.
      pub struct GradientMapWords {
-@@ -59,18 +84,40 @@ craft_ui::words! {
+@@ -59,18 +84,51 @@ craft_ui::words! {
          gradient_map: "gradientMap.title" = "Gradient Map";
          /// The stop bar.
          stops: "gradientMap.stops" = "Gradient stops";
@@ -737,10 +737,21 @@ index 273ba5eb9d..e26206b71a 100644
 +        location: "gradientMap.location" = "Location";
 +        delete: "gradientMap.delete" = "Delete";
 +        stop_color: "gradientMap.stopColor" = "Color Picker (Stop Color)";
++        /// The menu of a preset and of a folder.
++        preset_menu: "gradientMap.presetMenu" = "Gradient preset";
++        append_defaults: "gradientMap.appendDefaults" = "Append Default Gradients…";
++        import_gradients: "gradientMap.importGradients" = "Import Gradients…";
++        export_selected: "gradientMap.exportSelected" = "Export Selected Gradients…";
++        rename_gradient: "gradientMap.renameGradient" = "Rename Gradient…";
++        delete_gradient: "gradientMap.deleteGradient" = "Delete Gradient…";
++        rename_group: "gradientMap.renameGroup" = "Rename Group…";
++        delete_group: "gradientMap.deleteGroup" = "Delete Group…";
++        new_preset: "gradientMap.newPreset" = "New Gradient Preset…";
++        new_group: "gradientMap.newGroup" = "New Gradient Group…";
      }
  }
  
-@@ -84,13 +131,16 @@ pub struct GradientMapOutput {
+@@ -84,13 +142,16 @@ pub struct GradientMapOutput {
      pub event: Option<EditEvent<GradientMap>>,
      /// The colour of a stop to ask the user for.
      pub color_requested: Option<StopColor>,
@@ -761,7 +772,7 @@ index 273ba5eb9d..e26206b71a 100644
  #[must_use = "show the editor with `show`"]
  #[derive(Pattern, craft_ui::contract::Props)]
  pub struct GradientMapEditor<'a> {
-@@ -123,6 +173,21 @@ impl<'a> GradientMapEditor<'a> {
+@@ -123,6 +184,21 @@ impl<'a> GradientMapEditor<'a> {
          })
      }
  
@@ -783,7 +794,7 @@ index 273ba5eb9d..e26206b71a 100644
      /// Shows the editor across the available width.
      pub fn show(self, ui: &mut Ui) -> GradientMapOutput {
          let words = Env::of(ui).words::<GradientMapWords>();
-@@ -130,78 +195,85 @@ impl<'a> GradientMapEditor<'a> {
+@@ -130,78 +206,85 @@ impl<'a> GradientMapEditor<'a> {
          let label: Arc<str> = Arc::from(words.gradient_map.as_str());
          let set = |after: GradientMap| EditEvent::set(Mixed::Same(base.clone()), after, Arc::clone(&label), None);
          let mut event = None;
@@ -857,7 +868,7 @@ index 273ba5eb9d..e26206b71a 100644
 -            if let Some(edit) = bar.edit.events.value().cloned() {
 -                event = Some(set(GradientMap { stops: edit, ..base.clone() }));
 +            Popover::new(words.presets.clone(), Bind::bound(&mut listed)).opened_by(&arrow).show(ui, |ui, _| {
-+                picked = preset_grid(ui, self.presets, current, GRID).or(picked);
++                picked = preset_grid(ui, self.presets, current, GRID, false).or(picked);
 +            });
 +            cx.memory::<Listed>().0 = listed;
 +
@@ -933,7 +944,7 @@ index 273ba5eb9d..e26206b71a 100644
 +#[derive(Clone, Copy, Default)]
 +struct Listed(bool);
 diff --git a/crates/draw/src/ui/gradient/mod.rs b/crates/draw/src/ui/gradient/mod.rs
-index 311d029f57..25657e46fb 100644
+index 311d029f57..7c8b68d0da 100644
 --- a/crates/draw/src/ui/gradient/mod.rs
 +++ b/crates/draw/src/ui/gradient/mod.rs
 @@ -13,6 +13,7 @@ pub mod gradient_line;
@@ -951,24 +962,27 @@ index 311d029f57..25657e46fb 100644
 +pub use map::hosted::GradientEditorDialog;
  pub use map::{GradientMap, GradientMapEditor, GradientMapOutput};
  pub use palette::{GradientGroup, GradientItem, GradientPalette, GradientPaletteOutput, GradientRef, RampSampler};
-+pub use preset_grid::preset_grid;
++pub use preset_grid::{PresetAction, PresetAsk, PresetPlace, menu_entries, preset_grid, take_preset_asks};
  pub use swatch::{GradientSwatch, GradientSwatchOutput};
  pub use tile::{FocusOutline, GradientTile};
 diff --git a/crates/draw/src/ui/gradient/preset_grid.rs b/crates/draw/src/ui/gradient/preset_grid.rs
 new file mode 100644
-index 0000000000..b33b277186
+index 0000000000..46037ecef8
 --- /dev/null
 +++ b/crates/draw/src/ui/gradient/preset_grid.rs
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,301 @@
 +//! [`preset_grid`]: the presets of a gradient editor as the reference application lists them: folders that open and
 +//! close, each holding small square swatches with the gradient drawn from corner to corner, in a sunken well that
-+//! scrolls.
++//! scrolls. A right click on a swatch or on a folder opens its menu, whose choice the host takes with
++//! [`take_preset_asks`].
 +
 +use std::collections::BTreeSet;
 +
 +use craft_theme::{Rgba, Srgba};
-+use craft_ui::contract::{Props as _, Scroll, ShowContainer as _};
++use craft_ui::contract::overlay::{Anchor, Trigger};
++use craft_ui::contract::{Bind, Entry, Props as _, Scroll, ShowContainer as _};
 +use craft_ui::layout_components::Stack;
++use craft_ui::menu::Menu;
 +use craft_ui::primitives::{IconSpec, paint_icon};
 +use craft_ui::runtime::env::Env;
 +use craft_ui::style::DataColor;
@@ -977,6 +991,7 @@ index 0000000000..b33b277186
 +use craft_behavior::IconId;
 +use craft_color_ui::ui::gradient::{GradientRamp, GradientStops, StopRows, default_sampler};
 +
++use super::map::GradientMapWords;
 +use super::{GradientGroup, GradientRef};
 +
 +/// A swatch's side and the way from one to the next.
@@ -994,19 +1009,91 @@ index 0000000000..b33b277186
 +    open: BTreeSet<String>,
 +}
 +
++/// What the menu of a preset or of a folder asks the host to do.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++#[non_exhaustive]
++pub enum PresetAction {
++    /// Add the presets the program comes with after the others.
++    AppendDefaults,
++    /// Read the presets of a file.
++    Import,
++    /// Write the chosen preset to a file.
++    Export,
++    /// Give the preset, or the folder, another name.
++    Rename,
++    /// Remove the preset, or the folder with its presets.
++    Delete,
++    /// Keep the gradient in use as a preset.
++    NewPreset,
++    /// Make a folder that takes the preset.
++    NewGroup,
++}
++
++/// The preset or the folder a menu was opened on.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct PresetPlace {
++    /// The folder's name.
++    pub group: String,
++    /// The preset's place in its folder and its name, `None` for the folder itself.
++    pub preset: Option<(usize, String)>,
++}
++
++/// A row picked in the menu of `place`.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct PresetAsk {
++    /// What to do.
++    pub action: PresetAction,
++    /// With which preset or folder.
++    pub place: PresetPlace,
++}
++
++/// The menu open over the grid shown at `owner`.
++#[derive(Clone)]
++struct OpenMenu {
++    owner: Id,
++    at: Pos2,
++    place: PresetPlace,
++}
++
++fn asks_id() -> Id {
++    Id::new("craft_draw.gradient_presets.asks")
++}
++
++/// The rows picked in the menus of every grid since the last call. The host carries them out: it owns the presets.
++pub fn take_preset_asks(ctx: &egui::Context) -> Vec<PresetAsk> {
++    ctx.data_mut(|data| data.remove_temp::<Vec<PresetAsk>>(asks_id())).unwrap_or_default()
++}
++
++/// The rows of a preset's menu, or of a folder's with `folder`. `place`: there is a preset or a folder to act on.
++/// `can_new`: the host has a gradient in use that New keeps.
++pub fn menu_entries(words: &GradientMapWords, folder: bool, place: bool, can_new: bool) -> Vec<Entry<PresetAction>> {
++    let (rename, delete) = if folder { (&words.rename_group, &words.delete_group) } else { (&words.rename_gradient, &words.delete_gradient) };
++    vec![
++        Entry::new(PresetAction::AppendDefaults, words.append_defaults.clone()),
++        Entry::new(PresetAction::Import, words.import_gradients.clone()),
++        Entry::new(PresetAction::Export, words.export_selected.clone()).enabled(false),
++        Entry::new(PresetAction::Rename, rename.clone()).enabled(place),
++        Entry::new(PresetAction::Delete, delete.clone()).enabled(place),
++        Entry::separator(),
++        Entry::new(PresetAction::NewPreset, words.new_preset.clone()).enabled(can_new),
++        Entry::new(PresetAction::NewGroup, words.new_group.clone()),
++    ]
++}
++
 +/// Colours of the theme as egui draws them.
 +pub(super) fn solid(color: Rgba) -> Color32 {
 +    Color32::from(Srgba::from(color))
 +}
 +
 +/// Shows `groups` in a well of `size` and returns the preset a click picked. `selected` is ringed. The first folder
-+/// opens at first, as does the folder of the selected preset and every folder that is added later.
-+pub fn preset_grid(ui: &mut Ui, groups: &[GradientGroup], selected: Option<GradientRef>, size: Vec2) -> Option<GradientRef> {
++/// opens at first, as does the folder of the selected preset and every folder that is added later. `can_new`: the menu
++/// offers New Gradient Preset, for a host whose gradient in use the preset would be.
++pub fn preset_grid(ui: &mut Ui, groups: &[GradientGroup], selected: Option<GradientRef>, size: Vec2, can_new: bool) -> Option<GradientRef> {
 +    let env = Env::of(ui);
 +    let colors = &env.tokens.tokens().color;
 +    let (text, muted, hover) = (solid(colors.text.normal), solid(colors.text.muted), solid(colors.state.hover));
 +    let (well, edge, ring) = (solid(colors.surface.sunken), solid(colors.line.control_edge), solid(colors.accent.solid));
-+    let (room, _) = ui.allocate_exact_size(size, Sense::hover());
++    let (room, whole) = ui.allocate_exact_size(size, Sense::hover());
 +    ui.painter().rect_filled(room, 0.0, well);
 +    ui.painter().rect_stroke(room, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
 +
@@ -1031,7 +1118,7 @@ index 0000000000..b33b277186
 +    let inner = room.shrink(1.0);
 +    let columns = (((inner.width() - BAR - 4.0) / PITCH).floor() as usize).max(1);
 +    let rows = |count: usize| count.div_ceil(columns) as f32 * PITCH;
-+    let mut picked = None;
++    let (mut picked, mut menu) = (None, None);
 +    let _ = Stack::new().id_salt("gradient-presets").fill().scroll(Scroll::vertical().at_rest()).show_at(ui, inner, |ui, _| {
 +        let heights: Vec<f32> =
 +            groups.iter().map(|group| FOLDER + if folders.open.contains(&group.name) { rows(group.items.len()) + 6.0 } else { 0.0 }).collect();
@@ -1058,6 +1145,9 @@ index 0000000000..b33b277186
 +                painter.text(pos2(bar.left() + 42.0, bar.center().y), Align2::LEFT_CENTER, &group.name, FontId::proportional(12.0), text);
 +                let count = group.items.len().to_string();
 +                painter.text(pos2(bar.right() - 8.0, bar.center().y), Align2::RIGHT_CENTER, count, FontId::proportional(11.0), muted);
++                if head.secondary_clicked() {
++                    menu = head.interact_pointer_pos().map(|at| (at, PresetPlace { group: group.name.clone(), preset: None }));
++                }
 +                if pressed(&head) {
 +                    changed = true;
 +                    if !folders.open.remove(&group.name) {
@@ -1088,6 +1178,10 @@ index 0000000000..b33b277186
 +                if pressed(&response) {
 +                    picked = Some(key);
 +                }
++                if response.secondary_clicked() {
++                    let preset = Some((item, preset.name.clone()));
++                    menu = response.interact_pointer_pos().map(|at| (at, PresetPlace { group: group.name.clone(), preset }));
++                }
 +                let _ = response.on_hover_text(&preset.name);
 +            }
 +        }
@@ -1096,7 +1190,38 @@ index 0000000000..b33b277186
 +        ui.data_mut(|data| data.insert_temp(key, folders));
 +        ui.ctx().request_repaint();
 +    }
++    show_menu(ui, &whole, menu, can_new);
 +    picked
++}
++
++/// The menu of the preset or folder right-clicked last, at the pointer. `opened`: where and on what a right click opened
++/// it in this pass.
++fn show_menu(ui: &mut Ui, whole: &egui::Response, opened: Option<(Pos2, PresetPlace)>, can_new: bool) {
++    let key = Id::new("craft_draw.gradient_presets.menu");
++    if let Some((at, place)) = opened {
++        ui.data_mut(|data| data.insert_temp(key, OpenMenu { owner: whole.id, at, place }));
++        ui.ctx().request_repaint();
++    }
++    let Some(menu) = ui.data(|data| data.get_temp::<OpenMenu>(key)).filter(|menu| menu.owner == whole.id) else { return };
++    let words = Env::of(ui).words::<GradientMapWords>();
++    let entries = menu_entries(&words, menu.place.preset.is_none(), true, can_new);
++    let mut open = true;
++    let shown = Menu::new(words.preset_menu.clone())
++        .id_salt("gradient-preset-menu")
++        .opened_by(whole, Trigger::Manual)
++        .anchor(Anchor::Point(menu.at))
++        .open(Bind::bound(&mut open))
++        .pick(ui, &entries);
++    if shown.picked.is_none() && open && shown.closed.is_none() {
++        return;
++    }
++    ui.data_mut(|data| {
++        data.remove_temp::<OpenMenu>(key);
++        if let Some(action) = shown.picked {
++            data.get_temp_mut_or_default::<Vec<PresetAsk>>(asks_id()).push(PresetAsk { action, place: menu.place });
++        }
++    });
++    ui.ctx().request_repaint();
 +}
 +
 +/// A gradient from the top left corner of `rect` to the bottom right one, over a grid where it is translucent.

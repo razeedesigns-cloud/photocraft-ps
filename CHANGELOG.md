@@ -4,6 +4,18 @@ Qué cambió en cada actualización, de la más nueva a la más vieja. Los horar
 
 **Descargar la última versión:** [Instalador-PhotoCraft-PS.exe](https://github.com/razeedesigns-cloud/photocraft-ps/releases/latest/download/Instalador-PhotoCraft-PS.exe)
 
+## En preparación
+
+Todavía no está en el instalador.
+
+### Agregado
+- Clic derecho sobre la imagen con la herramienta Degradado: se abre el panel de degradados donde está el puntero, con el engranaje y el botón +.
+- Clic derecho sobre un degradado: menú para eliminarlo (pide confirmación), cambiarle el nombre, guardarlo como preset o ponerlo en un grupo nuevo. Funciona en todas las listas de degradados.
+- Clic derecho sobre una carpeta: eliminarla entera o cambiarle el nombre.
+
+### Cambiado
+- La flecha de la barra de opciones abre el mismo panel de degradados.
+
 ## 29 de diciembre de 2026, 09:41
 
 ### Corregido

@@ -120,6 +120,65 @@ index fd95a32..10d3915 100644
      let renderer_error = gpu_startup::keep_marker_after_run(&result);
      if result.is_err() && !renderer_error {
          // This failure supplies no new graphics-crash evidence: clear the marker, or put back a
+diff --git a/crates/engine-core/src/presets.rs b/crates/engine-core/src/presets.rs
+index 3c65c24..a5a0f26 100644
+--- a/crates/engine-core/src/presets.rs
++++ b/crates/engine-core/src/presets.rs
+@@ -499,6 +499,18 @@ pub(crate) fn group_index<T>(groups: &mut Vec<Group<T>>, group: Option<&str>) ->
+     }
+ }
+ 
++/// [`find`], or the item at the param `at` of the group when it has that name: a library read from a file can hold several
++/// presets of one name.
++fn find_at<T: Named>(groups: &[Group<T>], name: &str, group: Option<&str>, p: &Value) -> Option<(usize, usize)> {
++    let at = p.get("at").and_then(Value::as_u64).and_then(|at| usize::try_from(at).ok());
++    at.zip(group)
++        .and_then(|(at, group)| {
++            let gi = groups.iter().position(|g| g.name == group)?;
++            groups.get(gi)?.items.get(at).filter(|item| item.name() == name).map(|_| (gi, at))
++        })
++        .or_else(|| find(groups, name, group))
++}
++
+ /// Generic group/item edits shared by every preset kind: `rename`, `delete`, `move`,
+ /// `newGroup`, `renameGroup`, `deleteGroup`.
+ pub(crate) fn edit_groups<T: Named>(groups: &mut Vec<Group<T>>, action: &str, p: &Value, cmd: &str) -> Result<Value> {
+@@ -507,7 +519,7 @@ pub(crate) fn edit_groups<T: Named>(groups: &mut Vec<Group<T>>, action: &str, p:
+         "rename" => {
+             let name = req_str(p, "preset", cmd)?;
+             let to = req_str(p, "name", cmd)?.to_string();
+-            let (gi, ii) = find(groups, name, group).ok_or_else(|| bad(cmd, format!("no preset \"{name}\"")))?;
++            let (gi, ii) = find_at(groups, name, group, p).ok_or_else(|| bad(cmd, format!("no preset \"{name}\"")))?;
+             if name != to && find(groups, &to, None).is_some() {
+                 return Err(bad(cmd, format!("a preset named \"{to}\" already exists")));
+             }
+@@ -527,7 +539,7 @@ pub(crate) fn edit_groups<T: Named>(groups: &mut Vec<Group<T>>, action: &str, p:
+             names.sort();
+             names.dedup();
+             for name in &names {
+-                if let Some((gi, ii)) = find(groups, name, group)
++                if let Some((gi, ii)) = find_at(groups, name, group, p)
+                     && let Some(g) = groups.get_mut(gi)
+                     && ii < g.items.len()
+                 {
+@@ -539,7 +551,7 @@ pub(crate) fn edit_groups<T: Named>(groups: &mut Vec<Group<T>>, action: &str, p:
+         "move" => {
+             let name = req_str(p, "preset", cmd)?;
+             let to = req_str(p, "to", cmd)?;
+-            let (gi, ii) = find(groups, name, group).ok_or_else(|| bad(cmd, format!("no preset \"{name}\"")))?;
++            let (gi, ii) = find_at(groups, name, group, p).ok_or_else(|| bad(cmd, format!("no preset \"{name}\"")))?;
+             let item = groups[gi].items.remove(ii);
+             let ti = group_index(groups, Some(to));
+             let at = p.get("index").and_then(Value::as_u64).map_or(groups[ti].items.len(), |i| (i as usize).min(groups[ti].items.len()));
+@@ -574,7 +586,7 @@ pub(crate) fn edit_groups<T: Named>(groups: &mut Vec<Group<T>>, action: &str, p:
+ }
+ 
+ /// Params doc for the generic group commands.
+-pub(crate) const GROUP_EDIT_PARAMS: &str = r##"{"action":"rename|delete|move|newGroup|renameGroup|deleteGroup","preset":name|[names] (rename/delete/move),"group":name? (narrows the lookup; the group for renameGroup/deleteGroup),"name":str (rename: new name; newGroup/renameGroup: group name),"to":group (move),"index":n? (move)}"##;
++pub(crate) const GROUP_EDIT_PARAMS: &str = r##"{"action":"rename|delete|move|newGroup|renameGroup|deleteGroup","preset":name|[names] (rename/delete/move),"group":name? (narrows the lookup, with "at":n? the place in it, for rename/delete; the group for renameGroup/deleteGroup),"name":str (rename: new name; newGroup/renameGroup: group name),"to":group (move),"index":n? (move)}"##;
+ 
+ /// Every preset-panel command.
+ pub fn specs() -> Vec<CommandSpec> {
 diff --git a/crates/ui-egui/src/app/framework.rs b/crates/ui-egui/src/app/framework.rs
 index d5508dd..d492b4b 100644
 --- a/crates/ui-egui/src/app/framework.rs
@@ -154,6 +213,29 @@ index 933fdca..b19e537 100644
  mod raster_source;
  pub(crate) mod rectangle_classifier;
  pub mod rulers;
+diff --git a/crates/ui-egui/src/canvas/canvas_tool_menu.rs b/crates/ui-egui/src/canvas/canvas_tool_menu.rs
+index f61adde..d4dea9a 100644
+--- a/crates/ui-egui/src/canvas/canvas_tool_menu.rs
++++ b/crates/ui-egui/src/canvas/canvas_tool_menu.rs
+@@ -1840,6 +1840,10 @@ fn open_at_from(app: &mut PhotocraftApp, tool: Tool, mods: Mods, at: Pos2, doc:
+             crate::brush_picker::open(app, [at.x, at.y]);
+             true
+         }
++        Some(ContextPopup::GradientPicker) => {
++            crate::gradient_ui::presets::open(app, at);
++            true
++        }
+         None => false,
+     }
+ }
+@@ -2398,6 +2402,7 @@ pub(crate) fn run(
+         }
+     }
+     crate::brush_picker::show_at(ui, app);
++    crate::gradient_ui::presets::show_at(app, ui);
+ }
+ 
+ #[cfg(test)]
 diff --git a/crates/ui-egui/src/canvas/document_display.rs b/crates/ui-egui/src/canvas/document_display.rs
 index cdc80d3..5191858 100644
 --- a/crates/ui-egui/src/canvas/document_display.rs
@@ -237,6 +319,30 @@ index 12dd3c1..2d940ae 100644
              native,
              stand_in,
              shape_fill: stand_in && shape_fill,
+diff --git a/crates/ui-egui/src/canvas/paint_mouse.rs b/crates/ui-egui/src/canvas/paint_mouse.rs
+index 4e57dde..3e20d34 100644
+--- a/crates/ui-egui/src/canvas/paint_mouse.rs
++++ b/crates/ui-egui/src/canvas/paint_mouse.rs
+@@ -445,6 +445,8 @@ pub(crate) enum ContextPopup {
+     Menu(MenuKind),
+     /// The Brush Preset picker.
+     BrushPicker,
++    /// The gradient presets of the Gradient tool.
++    GradientPicker,
+ }
+ 
+ fn type_background_click_id(app: &PhotocraftApp) -> Option<(egui::Id, egui::Id)> {
+@@ -551,6 +553,10 @@ pub(crate) fn context_popup(app: &mut PhotocraftApp, tool: Tool, mods: Mods, doc
+     if right_click_picker(tool) && !crate::retouch_ui::remove_pending_live(app) {
+         return Some(ContextPopup::BrushPicker);
+     }
++    // The gradient presets open at the pointer, as the brushes of a painting tool do.
++    if tool == Tool::Gradient && !mods.cmd && !mods.ctrl {
++        return Some(ContextPopup::GradientPicker);
++    }
+     if menu::editing_text(app, tool) {
+         if source == ContextSource::Pointer && mods == Mods::NONE && take_type_background_release(app, doc) {
+             crate::type_tool::commit(app);
 diff --git a/crates/ui-egui/src/canvas/ps_home.rs b/crates/ui-egui/src/canvas/ps_home.rs
 new file mode 100644
 index 0000000..9e56a16
@@ -557,10 +663,34 @@ index 3fbf497..a57e52d 100644
  /// rail's Home link and `window.home`. With no document open it reveals Home over the empty workspace; the selected
  /// Home rail link stays on Home.
 diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
-index 1bb477b..5aff5b7 100644
+index 1bb477b..187fb73 100644
 --- a/crates/ui-egui/src/dialogs.rs
 +++ b/crates/ui-egui/src/dialogs.rs
-@@ -1010,6 +1010,7 @@ mod scale_effects_layout_tests;
+@@ -136,6 +136,7 @@ pub(crate) mod params {
+         ParamFamily::new(new_layer_ui::owns, new_layer_ui::run),
+         ParamFamily { cancel: Some(layer_from_background_ui::cancel), ..ParamFamily::new(layer_from_background_ui::owns, layer_from_background_ui::run) },
+         ParamFamily::new(new_group_ui::owns, new_group_ui::run),
++        ParamFamily::new(crate::gradient_ui::presets::owns, crate::gradient_ui::presets::run),
+         ParamFamily { check: Some(count_group_name_ui::check), ..ParamFamily::new(count_group_name_ui::owns, count_group_name_ui::run) },
+         ParamFamily::new(crate::tools::symmetry_ui::owns_segments, crate::tools::symmetry_ui::run_segments),
+         ParamFamily { check: Some(duplicate_layer_ui::check), ..ParamFamily::new(duplicate_layer_ui::owns, duplicate_layer_ui::run) },
+@@ -561,6 +562,7 @@ pub(crate) const PROMPTS: &[PromptRow] = &[
+     mode_change_vibrance::answer,
+     preset_group_prompt::answer,
+     crate::panels::preset_browser::answer_tool_preset_delete,
++    crate::gradient_ui::presets::answer_delete,
+     open_prompt::answer_prompt,
+     alerts::answer,
+     crate::view_cmds::dialogs::data_sets_answer,
+@@ -669,6 +671,7 @@ pub fn run(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+     raw_options_ui::poll(app);
+     alerts::feed_restored_warning(app, ui.ctx());
+     find_replace_ui::show(app, ui.ctx());
++    crate::gradient_ui::presets::carry_out(app, ui.ctx());
+     app.framework.dialogs.run(ui);
+     take_results(app, &ui.ctx().clone());
+ }
+@@ -1010,6 +1013,7 @@ mod scale_effects_layout_tests;
  #[cfg(test)]
  mod auto_align_no_match_tests;
  pub mod screen_picker;
@@ -590,7 +720,7 @@ index 78e2b9a..438694c 100644
                  let r = curves_preset_ask(app, id, row);
                  preset_report(app, r);
 diff --git a/crates/ui-egui/src/dialogs/adjust_editors.rs b/crates/ui-egui/src/dialogs/adjust_editors.rs
-index 3de29be..109378a 100644
+index 3de29be..55a4351 100644
 --- a/crates/ui-egui/src/dialogs/adjust_editors.rs
 +++ b/crates/ui-egui/src/dialogs/adjust_editors.rs
 @@ -14,7 +14,7 @@ use photocraft_engine::presets::PresetsExt;
@@ -664,7 +794,7 @@ index 3de29be..109378a 100644
  /// Background stops resolved to the current swatches. Converted once when the dialog opens.
  pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
      let [foreground, background] = swatches(app);
-@@ -606,10 +636,15 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
+@@ -606,10 +636,14 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
          StopColor::Background => background,
          StopColor::Rgb(rgb) => *rgb,
      };
@@ -680,11 +810,10 @@ index 3de29be..109378a 100644
 +    own.into_iter()
 +        .rev()
 +        .chain(built_in)
-+        .filter(|group| !group.items.is_empty())
          .map(|group| {
              let items = group
                  .items
-@@ -619,7 +654,8 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
+@@ -619,7 +653,8 @@ pub fn gradient_presets(app: &PhotocraftApp) -> Vec<GradientGroup> {
                          let [r, g, b] = resolved(color);
                          ColorStop::new(*at, Srgba::rgb(r, g, b))
                      });
@@ -1596,6 +1725,154 @@ index dd0e14d..235d893 100644
      }
      spec
  }
+diff --git a/crates/ui-egui/src/panels/preset_browser.rs b/crates/ui-egui/src/panels/preset_browser.rs
+index 46d05a1..e0d9323 100644
+--- a/crates/ui-egui/src/panels/preset_browser.rs
++++ b/crates/ui-egui/src/panels/preset_browser.rs
+@@ -6,19 +6,17 @@ use craft::behavior::{IconId, Selection};
+ use craft::color_ui::ui::gradient::GradientRamp;
+ use craft::keymap::CommandRef;
+ use craft::theme::Srgba;
+-use craft::ui::buttons::IconButton;
+ use craft::ui::choice::Checkbox;
+-use craft::ui::contract::{Bind, DropZone, Entry, MemoProps, PlainData, Props as _, Revision, Show as _, Tracked, Trigger};
++use craft::ui::contract::{Bind, DropZone, MemoProps, PlainData, Props as _, Revision, Show as _, Tracked};
+ use craft::ui::dialog::{PromptAnswer, PromptChoice, StandardPrompt};
+ use craft::ui::list::ThumbAspect;
+-use craft::ui::menu::{Menu, PanelRow};
++use craft::ui::menu::PanelRow;
+ use craft::ui::patterns::presets::{
+     CellShape, DefaultOpen, PresetBrowser, PresetCommands, PresetEvent, PresetExport, PresetFileRequest, PresetFiles, PresetFns, PresetFooterEvent,
+     PresetFooterOptions, PresetMenuAction, PresetPanelMenu, PresetPicker, PresetReorder, PresetRow, PresetSource, PresetState, PresetView, ThumbFn, ThumbInfo,
+ };
+ use craft::ui::primitives::textures::TextureCache;
+ use craft::ui::primitives::{ContentPainterCx, FacePaint, IconSpec};
+-use craft::ui::runtime::access::PopupKind;
+ use craft::ui::runtime::commands::{CommandSet as _, CommandState};
+ use craft::ui::runtime::env::Env;
+ use craft::ui::tile_grid::TileZoom;
+@@ -1153,121 +1151,6 @@ pub(crate) fn pattern_picker(app: &mut PhotocraftApp, ui: &mut egui::Ui, selecte
+     value.filter(|picked| before.as_ref() != Some(picked))
+ }
+ 
+-// ------------------------------------------------------------------ gradient picker
+-
+-/// The gradient picker's key in `PresetUi::browsers`, where its view and zoom are kept apart from the panel's.
+-const GRADIENT_PICKER: &str = "gradientPicker";
+-
+-/// The id of the gradient picker's browser, which its renames name.
+-fn gradient_picker_browser() -> egui::Id {
+-    egui::Id::unique(("preset-picker", GRADIENT_PICKER))
+-}
+-
+-/// A row of the gradient picker's gear menu, or its New button.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+-enum GradientGear {
+-    New,
+-    Rename,
+-    Delete,
+-    View(PresetView),
+-    Load,
+-}
+-
+-/// The gradient picker's toolbar: the gear menu, then the New button. `selected`: a gradient is selected, which
+-/// Rename and Delete act on.
+-fn gradient_gear(ui: &mut egui::Ui, view: PresetView, selected: bool) -> Option<GradientGear> {
+-    let label = tl!("Gradient Options").to_string();
+-    let gear = IconButton::new(IconId::new("settings")).label(label.clone()).tooltip(label.clone()).popup(PopupKind::Menu).show(ui);
+-    let new = tl!("New Gradient…").to_string();
+-    let entries = [
+-        Entry::new(GradientGear::New, new.clone()),
+-        Entry::new(GradientGear::Rename, tl!("Rename…").to_string()).enabled(selected),
+-        Entry::new(GradientGear::Delete, tl!("Delete").to_string()).enabled(selected),
+-        Entry::separator(),
+-        Entry::new(GradientGear::View(PresetView::Grid), tl!("Grid View").to_string()).checked(view == PresetView::Grid),
+-        Entry::new(GradientGear::View(PresetView::List), tl!("List View").to_string()).checked(view == PresetView::List),
+-        Entry::separator(),
+-        Entry::new(GradientGear::Load, tl!("Load Gradients…").to_string()),
+-    ];
+-    let picked = Menu::new(label).opened_by(&gear, Trigger::Press).pick(ui, &entries).picked;
+-    let add = IconButton::new(IconId::new("plus")).label(new.clone()).tooltip(new).show(ui).clicked();
+-    picked.or(add.then_some(GradientGear::New))
+-}
+-
+-/// The gradient preset picker, open at screen point `at` while `open` holds; every close writes `false`. It shows the
+-/// Gradients panel's presets in the panel's folders and order, Basics open, with a gear menu and a New button. A
+-/// click selects a gradient for the Gradient tool and keeps the picker open; a double click or Enter selects it and
+-/// closes (`gradient.presets.select`: no history state, and the panel's selection follows). Escape or a press outside
+-/// closes it and selects nothing. Renames, deletes and new presets run as the panel's do.
+-pub(crate) fn gradient_picker_at(app: &mut PhotocraftApp, ui: &mut egui::Ui, at: Pos2, open: &mut bool) {
+-    let (names, inputs) = gradient_inputs(app);
+-    let source = panel_source(inputs, gradient_thumb);
+-    let selected = app.ui.presets_ui.selected.get(GRADIENTS.id).cloned().map(PresetKey::Item);
+-    let mut value = selected.clone();
+-    let mut state = app.ui.presets_ui.browsers.get(GRADIENT_PICKER).cloned().unwrap_or_else(|| {
+-        let mut state = PresetState::new();
+-        state.zoom = THUMB_RANGE.default_value();
+-        state
+-    });
+-    let view = state.view;
+-    let mut gear = None;
+-    let out = PresetPicker::new(tl!("Gradients"), Bind::bound(&mut value), &source, Bind::bound(&mut state))
+-        .cell_shape(CellShape::ratio(32, 18))
+-        .view(view)
+-        .default_open(DefaultOpen::First)
+-        .thumb_range(THUMB_RANGE)
+-        .toolbar(true)
+-        .search(false)
+-        .tools(|ui: &mut egui::Ui| gear = gradient_gear(ui, view, selected.is_some()).or(gear))
+-        .browser_id(gradient_picker_browser())
+-        .keep_open()
+-        .open_at(at, Bind::bound(open))
+-        .show(ui);
+-    app.ui.presets_ui.browsers.insert(GRADIENT_PICKER.to_string(), state);
+-    let ctx = ui.ctx().clone();
+-    if let Some(PresetKey::Item(name)) = out.picked
+-        && run(app, "gradient.presets.select", json!({"preset": name, "applyToLayer": false})).is_some()
+-    {
+-        app.ui.presets_ui.selected.insert(GRADIENTS.id.into(), name);
+-    }
+-    if !out.events.is_empty() {
+-        let keys: Vec<PresetKey> = source.rows(&ctx, &Env::of(ui)).iter().map(|row| row.key.clone()).collect();
+-        apply(app, &ctx, GRADIENTS, &names, &keys, out.events);
+-    }
+-    let selected = app.ui.presets_ui.selected.get(GRADIENTS.id).cloned().map(PresetKey::Item);
+-    match gear {
+-        // The new gradient opens its rename in the picker, not in the Gradients panel.
+-        Some(GradientGear::New) => {
+-            if let Some(reply) = run(app, &format!("{}.new", GRADIENTS.prefix), (GRADIENTS.new_params)())
+-                && let Some(name) = reply.get("name").and_then(Value::as_str)
+-            {
+-                app.ui.presets_ui.selected.insert(GRADIENTS.id.into(), name.to_string());
+-                PresetBrowser::request_rename(&ctx, gradient_picker_browser(), &PresetKey::Item(name.to_string()));
+-            }
+-        }
+-        Some(GradientGear::Rename) => {
+-            if let Some(key) = selected {
+-                PresetBrowser::request_rename(&ctx, gradient_picker_browser(), &key);
+-            }
+-        }
+-        Some(GradientGear::Delete) => apply(app, &ctx, GRADIENTS, &names, &[], vec![PresetEvent::Footer(PresetFooterEvent::Delete)]),
+-        Some(GradientGear::View(view)) => app.ui.presets_ui.browsers.entry(GRADIENT_PICKER.to_string()).or_default().view = view,
+-        Some(GradientGear::Load) => {
+-            let loaded = app.pick_file_bytes_filtered(&["grd"], |app, name, bytes| match crate::preset_files_ui::open(app, &name, &bytes) {
+-                Some(result) => result.map(|()| Value::Null),
+-                None => Err(crate::i18n::fmt(tl!("{file} is not a gradient library (.grd)"), &[("file", &crate::file_open::display_name(&name))])),
+-            });
+-            if let Err(error) = loaded
+-                && error != "cancelled"
+-            {
+-                app.ui.status = error;
+-                app.ui.status_error = true;
+-            }
+-        }
+-        None => {}
+-    }
+-}
+-
+ #[cfg(test)]
+ mod tests;
+ 
 diff --git a/crates/ui-egui/src/panels/properties/adjustments.rs b/crates/ui-egui/src/panels/properties/adjustments.rs
 index c7d24ba..c932967 100644
 --- a/crates/ui-egui/src/panels/properties/adjustments.rs
@@ -1809,8 +2086,33 @@ index 2c4d367..2ee6759 100644
          Ok(Value::Null)
      });
      if let Err(error) = result
+diff --git a/crates/ui-egui/src/tools/gradient_ui.rs b/crates/ui-egui/src/tools/gradient_ui.rs
+index e84270b..da9165a 100644
+--- a/crates/ui-egui/src/tools/gradient_ui.rs
++++ b/crates/ui-egui/src/tools/gradient_ui.rs
+@@ -23,6 +23,7 @@ use crate::state::Tool;
+ mod bar;
+ pub(crate) mod editor;
+ pub(crate) mod live_overlay;
++pub(crate) mod presets;
+ mod properties_panel;
+ pub(crate) mod stops;
+ pub(crate) mod tool;
+diff --git a/crates/ui-egui/src/tools/gradient_ui/bar.rs b/crates/ui-egui/src/tools/gradient_ui/bar.rs
+index 7ad28db..e23946e 100644
+--- a/crates/ui-egui/src/tools/gradient_ui/bar.rs
++++ b/crates/ui-egui/src/tools/gradient_ui/bar.rs
+@@ -212,7 +212,7 @@ fn preset_arrow(ui: &mut egui::Ui, swatch: egui::Rect) -> Option<egui::Pos2> {
+ /// arrow's popup too.
+ fn preset_picker(app: &mut PhotocraftApp, ui: &mut egui::Ui, at: egui::Pos2) {
+     let mut open = true;
+-    crate::panels::preset_browser::gradient_picker_at(app, ui, at, &mut open);
++    super::presets::popover(app, ui, at, &mut open);
+     if !open && let Some(popup) = ui.data(|data| data.get_temp::<PresetPopup>(preset_popup_id())) {
+         keep_popup(ui, PresetPopup { open: false, ..popup });
+     }
 diff --git a/crates/ui-egui/src/tools/gradient_ui/editor.rs b/crates/ui-egui/src/tools/gradient_ui/editor.rs
-index 8b06088..f3889a5 100644
+index 8b06088..b22ddde 100644
 --- a/crates/ui-egui/src/tools/gradient_ui/editor.rs
 +++ b/crates/ui-egui/src/tools/gradient_ui/editor.rs
 @@ -5,6 +5,7 @@ use craft::behavior::EditEvent;
@@ -1851,7 +2153,7 @@ index 8b06088..f3889a5 100644
 +        groups.iter().enumerate().find_map(|(group, g)| g.items.iter().position(|item| item.name == *name).map(|item| GradientRef::item(group, item)));
 +    let width = ui.available_width();
 +    let width = if width.is_finite() { width.max(120.0) } else { 480.0 };
-+    if let Some(GradientRef::Item { group, item, .. }) = preset_grid(ui, &groups, selected, egui::vec2(width, PRESETS_HEIGHT)) {
++    if let Some(GradientRef::Item { group, item, .. }) = preset_grid(ui, &groups, selected, egui::vec2(width, PRESETS_HEIGHT), true) {
 +        let picked = json!({"preset": groups[group].items[item].name, "group": groups[group].name});
 +        app.gradient.preset = None;
 +        if let Err(error) = app.run("gradient.presets.select", picked) {
@@ -1871,3 +2173,225 @@ index 8b06088..f3889a5 100644
  /// The stop bar of the Gradient tool's current gradient. An edit is one `gradient.presets.stop {action: "set"}` on
  /// commit (no document step); a drag in progress shows through `LiveGradient::preset` and is dropped on cancel. A second
  /// pass in one frame gets no pointer input, so its editor reports no event and applies nothing again.
+diff --git a/crates/ui-egui/src/tools/gradient_ui/presets.rs b/crates/ui-egui/src/tools/gradient_ui/presets.rs
+new file mode 100644
+index 0000000..d36accc
+--- /dev/null
++++ b/crates/ui-egui/src/tools/gradient_ui/presets.rs
+@@ -0,0 +1,216 @@
++//! The gradient presets as a popover: the options bar's arrow opens it under the swatch, a right click on the canvas
++//! with the Gradient tool at the pointer. It shows the folders and swatches of the Gradient Editor with a gear menu and
++//! a New button beside them. The rows picked in a swatch's own menu, in any list of presets, are carried out here too:
++//! Delete asks first, Rename and the New rows ask for the name.
++
++use craft::behavior::IconId;
++use craft::draw::ui::gradient::map::GradientMapWords;
++use craft::draw::ui::gradient::{GradientRef, PresetAction, PresetAsk, PresetPlace, menu_entries, preset_grid, take_preset_asks};
++use craft::ui::buttons::IconButton;
++use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Trigger};
++use craft::ui::dialog::{PromptAnswer, PromptChoice, StandardPrompt};
++use craft::ui::menu::Menu;
++use craft::ui::patterns::form_dialogs::{DialogFields, Param, ParamDialog, ParamKind, ParamResult};
++use craft::ui::popover::Popover;
++use craft::ui::runtime::access::PopupKind;
++use craft::ui::runtime::env::Env;
++use egui::{Pos2, Rect, Sense, UiBuilder, pos2, vec2};
++use photocraft_engine::presets::PresetsExt;
++use serde_json::{Value, json};
++
++use crate::PhotocraftApp;
++use crate::dialogs::adjust_editors::gradient_presets;
++use crate::dialogs::{alerts, params};
++use crate::state::Tool;
++
++/// The room of the swatches, and of the buttons at their right.
++const GRID: egui::Vec2 = vec2(334.0, 300.0);
++const SIDE: f32 = 30.0;
++
++/// The key of the dialog that asks for a name.
++const NAME: &str = "gradientPresetName";
++
++/// Where the canvas popover is open, kept in egui's memory: it is a popup, not a setting.
++fn canvas_id() -> egui::Id {
++    egui::Id::unique("gradient-presets-canvas")
++}
++
++/// Opens the presets at screen point `at` of the canvas.
++pub(crate) fn open(app: &mut PhotocraftApp, at: Pos2) {
++    let ctx = app.ctx();
++    ctx.data_mut(|data| data.insert_temp(canvas_id(), at));
++    ctx.request_repaint();
++}
++
++/// Shows the canvas popover while it is open. Another tool closes it.
++pub(crate) fn show_at(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
++    let Some(at) = ui.data(|data| data.get_temp::<Pos2>(canvas_id())) else { return };
++    let mut open = app.ui.tool == Tool::Gradient;
++    if open {
++        popover(app, ui, at, &mut open);
++    }
++    if !open {
++        ui.data_mut(|data| data.remove_temp::<Pos2>(canvas_id()));
++    }
++}
++
++/// The popover, open at screen point `at` while `open` holds. A click takes a gradient for the Gradient tool
++/// (`gradient.presets.select`: no history state) and keeps it open; Escape or a press outside closes it.
++pub(super) fn popover(app: &mut PhotocraftApp, ui: &mut egui::Ui, at: Pos2, open: &mut bool) {
++    let groups = gradient_presets(app);
++    let current = app.session.presets().gradient.name.clone();
++    let selected =
++        groups.iter().enumerate().find_map(|(group, g)| g.items.iter().position(|item| item.name == current).map(|item| GradientRef::item(group, item)));
++    let place = match selected {
++        Some(GradientRef::Item { group, item, .. }) => Some(PresetPlace { group: groups[group].name.clone(), preset: Some((item, current)) }),
++        _ => None,
++    };
++    let (mut picked, mut action) = (None, None);
++    Popover::new(tl!("Gradients").to_string(), Bind::bound(open)).id_salt("gradient-presets").at_point(at).stays_under_modal().show(ui, |ui, _| {
++        let (room, _) = ui.allocate_exact_size(vec2(GRID.x + SIDE, GRID.y), Sense::hover());
++        let mut grid = ui.new_child(UiBuilder::new().id_salt("gradient-presets-grid").max_rect(Rect::from_min_size(room.min, GRID)));
++        picked = preset_grid(&mut grid, &groups, selected, GRID, true).or(picked);
++        let button = |row: f32| Rect::from_min_size(pos2(room.right() - SIDE + 5.0, room.top() + row * 28.0), vec2(24.0, 24.0));
++        let label = tl!("Gradient Options").to_string();
++        let gear = IconButton::new(IconId::new("settings"))
++            .label(label.clone())
++            .tooltip(label.clone())
++            .popup(PopupKind::Menu)
++            .id_salt("gradient-presets-gear")
++            .show_at(ui, button(0.0));
++        let words = Env::of(ui).words::<GradientMapWords>();
++        let entries = menu_entries(&words, false, place.is_some(), true);
++        action = Menu::new(label).opened_by(&gear, Trigger::Press).pick(ui, &entries).picked.or(action);
++        let new = tl!("New Gradient Preset…").to_string();
++        if IconButton::new(IconId::new("plus")).label(new.clone()).tooltip(new).id_salt("gradient-presets-new").show_at(ui, button(1.0)).clicked() {
++            action = Some(PresetAction::NewPreset);
++        }
++    });
++    if let Some(GradientRef::Item { group, item, .. }) = picked {
++        let params = json!({"preset": groups[group].items[item].name, "group": groups[group].name, "applyToLayer": false});
++        app.gradient.preset = None;
++        let outcome = app.run("gradient.presets.select", params);
++        alerts::report(app, outcome);
++    }
++    if let Some(action) = action {
++        let place = place.unwrap_or_else(|| PresetPlace { group: tl!("My Gradients").to_string(), preset: None });
++        ask(app, PresetAsk { action, place });
++    }
++}
++
++/// Carries out the rows picked in the menus of the lists of presets. Once per pass, before the dialogs run.
++pub(crate) fn carry_out(app: &mut PhotocraftApp, ctx: &egui::Context) {
++    for picked in take_preset_asks(ctx) {
++        ask(app, picked);
++    }
++}
++
++fn ask(app: &mut PhotocraftApp, PresetAsk { action, place }: PresetAsk) {
++    let named = place.preset.as_ref().map_or_else(|| place.group.clone(), |(_, name)| name.clone());
++    match action {
++        PresetAction::AppendDefaults => edit(app, "gradient.presets.reset", json!({"append": true})),
++        PresetAction::Import => crate::preset_files_ui::import_gradients_dialog(app),
++        PresetAction::Delete => {
++            let (title, question) = if place.preset.is_some() {
++                (tl!("Delete Gradient"), tl!("Delete the gradient \"{name}\"?"))
++            } else {
++                (tl!("Delete Gradient Group"), tl!("Delete the group \"{name}\" and its gradients?"))
++            };
++            let prompt = StandardPrompt::custom(crate::i18n::fmt(question, &[("name", &named)]))
++                .title(title.to_owned())
++                .icon(IconId::new("warning"))
++                .button(PromptChoice::Proceed, tl!("OK").to_owned())
++                .button(PromptChoice::Cancel, tl!("Cancel").to_owned())
++                .tag(PendingDelete(place));
++            if alerts::open_prompt(app, prompt).is_err() {
++                alerts::report_error(app, tl!("Answer the open question first, then delete the gradient again."));
++            }
++        }
++        PresetAction::Rename => {
++            let (title, action) = if place.preset.is_some() { (tl!("Rename Gradient"), "rename") } else { (tl!("Rename Gradient Group"), "renameGroup") };
++            ask_name(app, title, named, target(&place, action));
++        }
++        PresetAction::NewPreset => {
++            // The gradient in use can be a new one of no name.
++            let name = app.session.presets().gradient.name.clone();
++            let name = if name.trim().is_empty() { tl!("Custom").to_string() } else { name };
++            ask_name(app, tl!("New Gradient Preset"), name, json!({"action": "new"}));
++        }
++        PresetAction::NewGroup => ask_name(app, tl!("New Gradient Group"), tl!("Group").to_string(), target(&place, "newGroup")),
++        // Export is greyed.
++        _ => {}
++    }
++}
++
++/// The `gradient.presets.edit` params that name `place`.
++fn target(place: &PresetPlace, action: &str) -> Value {
++    let mut params = json!({"action": action, "group": place.group});
++    if let Some((at, name)) = &place.preset {
++        params["preset"] = json!(name);
++        params["at"] = json!(at);
++    }
++    params
++}
++
++/// Runs a change of the presets and shows the result in every open list.
++fn edit(app: &mut PhotocraftApp, command: &str, params: Value) {
++    let outcome = app.run(command, params);
++    alerts::report(app, outcome);
++    crate::dialogs::layer_style::gradients_changed(app);
++}
++
++struct PendingDelete(PresetPlace);
++
++/// The answer to the question before a delete.
++pub(crate) fn answer_delete(app: &mut PhotocraftApp, _ctx: &egui::Context, answer: &mut PromptAnswer) -> bool {
++    let Some(PendingDelete(place)) = answer.take_tag::<PendingDelete>() else { return false };
++    if answer.choice == PromptChoice::Proceed {
++        let action = if place.preset.is_some() { "delete" } else { "deleteGroup" };
++        edit(app, "gradient.presets.edit", target(&place, action));
++    }
++    true
++}
++
++fn ask_name(app: &mut PhotocraftApp, title: &str, name: String, captured: Value) {
++    let title = title.to_owned();
++    params::open_param_unsaved(app, NAME, DialogFields::new(), captured, move |fields: &mut DialogFields| {
++        let rows = vec![Param::new("name", tl!("Name:"), ParamKind::text(name.clone()))];
++        ParamDialog::command(NAME, title.clone(), rows).values(Bind::bound(fields))
++    });
++}
++
++/// Whether the hosted dialog with `key` asks for the name of a gradient or a folder.
++pub(crate) fn owns(key: &str) -> bool {
++    key == NAME
++}
++
++/// OK in the name dialog.
++pub(crate) fn run(app: &mut PhotocraftApp, _ctx: &egui::Context, result: ParamResult) {
++    let mut params = params::captured(app, &result.key);
++    let name = result.fields.text("name").map(|name| name.trim().to_owned()).unwrap_or_default();
++    if name.is_empty() {
++        return;
++    }
++    match params.get("action").and_then(Value::as_str) {
++        Some("new") => edit(app, "gradient.presets.new", json!({"name": name, "group": tl!("My Gradients")})),
++        Some("newGroup") => {
++            let made = app.run("gradient.presets.edit", json!({"action": "newGroup", "name": name}));
++            // The preset the menu was opened on goes into the new folder.
++            if let Some(to) = made.as_ref().ok().and_then(|made| made.get("group")).cloned()
++                && params.get("preset").is_some()
++            {
++                params["action"] = json!("move");
++                params["to"] = to;
++                edit(app, "gradient.presets.edit", params);
++                return;
++            }
++            alerts::report(app, made);
++            crate::dialogs::layer_style::gradients_changed(app);
++        }
++        Some(_) => {
++            params["name"] = json!(name);
++            edit(app, "gradient.presets.edit", params);
++        }
++        None => {}
++    }
++}
