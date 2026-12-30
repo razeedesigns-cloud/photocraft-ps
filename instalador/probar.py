@@ -143,7 +143,7 @@ def velocidad():
     v = (d.pedir('ui.inspect')['result']['frame'] - a) / (time.time() - t); d.cerrar(); return v
 v = velocidad(); print('CAPAS RESULTADO cuadros por segundo', round(v, 2), flush=True)
 if v < float(os.environ.get('CUADROS_MINIMOS', 3)): raise AssertionError('sin captura: maquina demasiado lenta para medir clics')
-for n, prueba in enumerate((capas.probar_before, capas.probar_capas, capas.probar_estilo)):
+for n, prueba in enumerate((capas.probar_before, capas.probar_capas, capas.probar_estilo, capas.probar_degradados)):
     r = prueba(globals(), 7920 + n); print('CAPAS RESULTADO', prueba.__name__, r, flush=True); assert all(r.values()), (prueba.__name__, r)
 
 # ---- Editor de degradados: el pack en su carpeta, la ventana desde Propiedades y el panel de la herramienta.
