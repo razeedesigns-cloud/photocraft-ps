@@ -967,7 +967,7 @@ index 311d029f57..7c8b68d0da 100644
  pub use tile::{FocusOutline, GradientTile};
 diff --git a/crates/draw/src/ui/gradient/preset_grid.rs b/crates/draw/src/ui/gradient/preset_grid.rs
 new file mode 100644
-index 0000000000..46037ecef8
+index 0000000000..832cfa6335
 --- /dev/null
 +++ b/crates/draw/src/ui/gradient/preset_grid.rs
 @@ -0,0 +1,301 @@
@@ -1216,7 +1216,7 @@ index 0000000000..46037ecef8
 +        return;
 +    }
 +    ui.data_mut(|data| {
-+        data.remove_temp::<OpenMenu>(key);
++        data.remove::<OpenMenu>(key);
 +        if let Some(action) = shown.picked {
 +            data.get_temp_mut_or_default::<Vec<PresetAsk>>(asks_id()).push(PresetAsk { action, place: menu.place });
 +        }
