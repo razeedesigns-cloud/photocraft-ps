@@ -4,9 +4,7 @@ Qué cambió en cada actualización, de la más nueva a la más vieja. Los horar
 
 **Descargar la última versión:** [Instalador-PhotoCraft-PS.exe](https://github.com/razeedesigns-cloud/photocraft-ps/releases/latest/download/Instalador-PhotoCraft-PS.exe)
 
-## En preparación
-
-Todavía no está en el instalador.
+## 30 de diciembre de 2026, 23:28
 
 ### Agregado
 - Clic derecho sobre la imagen con la herramienta Degradado: se abre el panel de degradados donde está el puntero, con el engranaje y el botón +.
