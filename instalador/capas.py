@@ -150,13 +150,13 @@ def probar_degradados(h, puerto):
     def derecho(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); u32.mouse_event(8, 0, 0, 0, 0); time.sleep(.4); u32.mouse_event(16, 0, 0, 0, 0); time.sleep(3)
     def abrir(nombre, x, y):
         for vez in range(4):
-            derecho(x, y); v, ok = esperar(f'panel {nombre} intento {vez + 1}', lambda v: len(v) == len(quedan()), '95-panel-' + nombre, 20)
+            derecho(x, y); v, ok = esperar(f'panel {nombre} intento {vez + 1}', lambda v: len(v) >= len(quedan()), '95-panel-' + nombre, 20)
             if ok: return v
         return {}
-    def eliminar(v, cual, nombre):  # menu del degradado: la cuarta fila que se puede elegir es Delete
+    def eliminar(v, cual, nombre, bajar=4):  # menu del degradado: la cuarta fila que se puede elegir es Delete
         for vez in range(4):
             derecho(*v[cual]); time.sleep(2); mirar()[0].save(CAP / f'96-menu-{nombre}.png')
-            for _ in range(4): d.tecla('ArrowDown')
+            for _ in range(bajar): d.tecla('ArrowDown')
             mirar()[0].save(CAP / f'97-fila-{nombre}.png'); d.tecla('Enter')
             for _ in range(10):
                 if dialogo(): print('DEGRADADOS pregunta', nombre, 'al intento', vez + 1, flush=True); time.sleep(3); mirar()[0].save(CAP / f'98-pregunta-{nombre}.png'); return True
@@ -164,7 +164,7 @@ def probar_degradados(h, puerto):
             d.tecla('Escape')
         return False
     def responder(metodo):
-        i = d.pedir('ui.inspect')['result']['dialogs'][0]; r = d.pedir(metodo, dialog=str(i.get('dialog') or i.get('id'))); time.sleep(3); return r
+        i = d.pedir('ui.inspect')['result']['dialogs'][0]; r = d.pedir(metodo, dialog=str(i.get('dialog') or i.get('id'))); print('DEGRADADOS', metodo, r.get('ok'), r.get('error'), (d.pedir('ui.inspect')['result'].get('status')), flush=True); time.sleep(3); return r
     v = abrir('imagen', 800, 400); res['panel en el puntero'] = bool(v) and all(790 < x < 1180 and 390 < y < 760 for x, y in v.values())
     if not v: d.cerrar(); return res
     res['menu'] = eliminar(v, 'Magenta', 'cancelar')
@@ -175,7 +175,19 @@ def probar_degradados(h, puerto):
     if not res['menu otra vez']: d.cerrar(); return res
     responder('ui.dialog.confirm'); print('DEGRADADOS quedan', quedan(), flush=True); res['borra el elegido'] = quedan() == ['Verde', 'Celeste']
     res['desaparece de la lista'] = esperar('lista al dia', lambda v: 'Magenta' not in v, '99-tras-borrar', 30)[1]
+    # Cambiar el nombre (tercera fila), llevarlo a un grupo nuevo (la ultima) y borrar la carpeta entera (cuarta fila de la carpeta).
+    def poner(cual, bajar, nombre, foto):
+        v = mirar()[1]; v = v if cual in v else abrir(foto, 800, 400)
+        if cual not in v or not eliminar(v, cual, foto, bajar): return False
+        i = d.pedir('ui.inspect')['result']['dialogs'][0]; r = d.pedir('ui.dialog.set', dialog=str(i.get('dialog') or i.get('id')), field='name', value=nombre); print('DEGRADADOS nombre', nombre, r.get('ok'), r.get('error'), flush=True); responder('ui.dialog.confirm'); return True
+    res['cambia el nombre'] = poner('Verde', 3, 'Verde nuevo', 'renombrar') and quedan() == ['Verde nuevo', 'Celeste']
+    res['grupo nuevo'] = poner('Celeste', 6, 'Aparte', 'grupo') and quedan() == ['Verde nuevo'] and any(x['name'] == 'Aparte' and [q['name'] for q in x['presets']] == ['Celeste'] for x in hacer('gradient.presets.list')['groups'])
+    v = mirar()[1]; v = v if 'Celeste' in v else abrir('carpeta', 800, 400)
+    if 'Celeste' in v:  # la carpeta esta 30 puntos arriba de su primer degradado
+        x, y = v['Celeste']
+        if eliminar({'carpeta': (x + 60, y - 32)}, 'carpeta', 'carpeta'): responder('ui.dialog.confirm')
+    grupos = [x['name'] for x in hacer('gradient.presets.list')['groups']]; print('DEGRADADOS grupos', grupos, flush=True); res['borra la carpeta'] = 'Aparte' not in grupos and 'Prueba' in grupos
     # Con una capa de relleno degradado elegida tambien se abre, encima de sus controles.
     for _ in range(3): d.tecla('Escape')
     hacer('gradient.fill.create', **{'from': [300, 450], 'to': [1100, 450]}); time.sleep(3); res['panel con capa de degradado'] = bool(abrir('capa', 700, 300))
-    time.sleep(6); d.cerrar(); d, hacer = armar(h, puerto + 40, str(f)); res['sigue borrado al reabrir'] = quedan() == ['Verde', 'Celeste']; d.cerrar(); return res
+    time.sleep(6); d.cerrar(); d, hacer = armar(h, puerto + 40, str(f)); res['sigue borrado al reabrir'] = quedan() == ['Verde nuevo']; d.cerrar(); return res

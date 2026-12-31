@@ -121,7 +121,7 @@ index fd95a32..10d3915 100644
      if result.is_err() && !renderer_error {
          // This failure supplies no new graphics-crash evidence: clear the marker, or put back a
 diff --git a/crates/engine-core/src/presets.rs b/crates/engine-core/src/presets.rs
-index 3c65c24..a5a0f26 100644
+index 3c65c24..cb7da1d 100644
 --- a/crates/engine-core/src/presets.rs
 +++ b/crates/engine-core/src/presets.rs
 @@ -499,6 +499,18 @@ pub(crate) fn group_index<T>(groups: &mut Vec<Group<T>>, group: Option<&str>) ->
@@ -175,7 +175,7 @@ index 3c65c24..a5a0f26 100644
  
  /// Params doc for the generic group commands.
 -pub(crate) const GROUP_EDIT_PARAMS: &str = r##"{"action":"rename|delete|move|newGroup|renameGroup|deleteGroup","preset":name|[names] (rename/delete/move),"group":name? (narrows the lookup; the group for renameGroup/deleteGroup),"name":str (rename: new name; newGroup/renameGroup: group name),"to":group (move),"index":n? (move)}"##;
-+pub(crate) const GROUP_EDIT_PARAMS: &str = r##"{"action":"rename|delete|move|newGroup|renameGroup|deleteGroup","preset":name|[names] (rename/delete/move),"group":name? (narrows the lookup, with "at":n? the place in it, for rename/delete; the group for renameGroup/deleteGroup),"name":str (rename: new name; newGroup/renameGroup: group name),"to":group (move),"index":n? (move)}"##;
++pub(crate) const GROUP_EDIT_PARAMS: &str = r##"{"action":"rename|delete|move|newGroup|renameGroup|deleteGroup","preset":name|[names] (rename/delete/move),"group":name? (narrows the lookup; the group for renameGroup/deleteGroup),"at":n? (rename/delete/move: the place of the preset in group),"name":str (rename: new name; newGroup/renameGroup: group name),"to":group (move),"index":n? (move)}"##;
  
  /// Every preset-panel command.
  pub fn specs() -> Vec<CommandSpec> {
