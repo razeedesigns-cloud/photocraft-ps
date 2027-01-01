@@ -4406,7 +4406,7 @@ index c6768435c5..4880a90dd9 100644
  pub use reset_mark::ResetMark;
  pub use rule::{RectSide, Rule, RuleKind};
 diff --git a/crates/ui-contract/src/primitives/pointer_art.rs b/crates/ui-contract/src/primitives/pointer_art.rs
-index ac656dba98..85f1726c69 100644
+index ac656dba98..17b018fb7b 100644
 --- a/crates/ui-contract/src/primitives/pointer_art.rs
 +++ b/crates/ui-contract/src/primitives/pointer_art.rs
 @@ -17,7 +17,7 @@ pub(crate) use art::Art;
@@ -4463,7 +4463,7 @@ index ac656dba98..85f1726c69 100644
 +    }
 +    let sheet = Rect::from_center_size(v([13.0, -8.0]).to_pos2(), Vec2::splat(12.0));
 +    for (shrink, color) in [(0.0, paper), (1.0, ink), (2.5, paper)] {
-+        pen.push(Mark::Block(sheet.shrink(shrink), 0.0, color));
++        pen.push(Mark::Block(sheet.shrink(shrink), color));
 +    }
 +}
 +
