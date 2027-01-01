@@ -217,7 +217,7 @@ index 6497041..70902f6 100644
  }
  
 diff --git a/crates/ui-egui/src/canvas/document_display.rs b/crates/ui-egui/src/canvas/document_display.rs
-index 1f20af4..946bcad 100644
+index 1f20af4..ffe2b06 100644
 --- a/crates/ui-egui/src/canvas/document_display.rs
 +++ b/crates/ui-egui/src/canvas/document_display.rs
 @@ -10,9 +10,9 @@ use craft::behavior::{CanvasView, GesturePhase, PixelSize};
@@ -228,7 +228,7 @@ index 1f20af4..946bcad 100644
 -    PasteboardColor, PixelRect, RasterDisplay, RasterSource, RotateView, ScrollBounds, ToolHost, ToolHostResponse, ViewCommands, ViewRequest, ViewTarget,
 -    WheelScheme, canvas_space, easing_view, ruler_guide, tool_pass,
 +    Autoscroll, Canvas, CanvasOutput, CanvasSpace, CoveredEdges, Extent, NavigationOptions, PageBorder, PageFrame, Pasteboard, PasteboardColor, PixelRect,
-+    RasterDisplay, RasterSource, RotateView, ToolHost, ToolHostResponse, ViewCommands, ViewRequest, ViewTarget, WheelScheme, canvas_space, easing_view,
++    RasterDisplay, RasterSource, RotateView, ScrollBounds, ToolHost, ToolHostResponse, ViewCommands, ViewRequest, ViewTarget, WheelScheme, canvas_space, easing_view,
 +    ruler_guide, tool_pass,
  };
  use craft::ui::canvas_controls::{GuidesOutput, path_runs};
@@ -1059,10 +1059,18 @@ index 78469c1..5237559 100644
              dialog = dialog.opens_on_field(true);
          }
 diff --git a/crates/ui-egui/src/dialogs/layer_style.rs b/crates/ui-egui/src/dialogs/layer_style.rs
-index 73499f2..d045364 100644
+index 73499f2..37f71c5 100644
 --- a/crates/ui-egui/src/dialogs/layer_style.rs
 +++ b/crates/ui-egui/src/dialogs/layer_style.rs
-@@ -68,6 +68,7 @@ mod drop_shadow_max_ten_tests;
+@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
+ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+ use std::sync::Arc;
+ 
+-use craft::color_ui::gradient::GradientStops;
+ use craft::color_ui::ui::ColorPickerDialog;
+ use craft::imaging::layer_style::{
+     BlendIf, BlendIfRange, Blending, EffectField, EffectId, EffectInstance, EffectKind, EffectSpec, FieldKind, FieldUnit, Knockout, LayerStyle,
+@@ -68,6 +67,7 @@ mod drop_shadow_max_ten_tests;
  mod drop_shadow_ranges_tests;
  #[cfg(test)]
  mod effect_blend_separators_tests;
@@ -1070,7 +1078,7 @@ index 73499f2..d045364 100644
  mod gradient_field;
  #[cfg(test)]
  mod gradient_method_tests;
-@@ -695,7 +696,8 @@ pub fn open(app: &mut PhotocraftApp, select: Option<&str>) -> Option<DialogId> {
+@@ -695,7 +695,8 @@ pub fn open(app: &mut PhotocraftApp, select: Option<&str>) -> Option<DialogId> {
          .user_contours(contour::user_contours(app))
          .sampler(contour::sampler)
          .style_presets(style_presets(app))
@@ -1080,7 +1088,7 @@ index 73499f2..d045364 100644
          .preview_thumb(preview_thumb(app))
          .canvas(crate::canvas::document_display::CanvasHost::primary(app, idx).canvas_id());
      let id = app.framework.dialogs.open(hosted);
-@@ -1142,31 +1144,6 @@ fn pattern_row(id: &str, name: &str, depth: usize, inputs: &PatternPresets) -> P
+@@ -1142,31 +1143,6 @@ fn pattern_row(id: &str, name: &str, depth: usize, inputs: &PatternPresets) -> P
      }
  }
  
@@ -1112,7 +1120,7 @@ index 73499f2..d045364 100644
  /// What the Styles page's presets are built from: each style group's name and its styles' names, and the library the
  /// thumbnails draw from, as the app held them when the dialog opened.
  #[derive(craft::ui::contract::MemoProps)]
-@@ -1404,6 +1381,17 @@ pub(crate) enum Child {
+@@ -1404,6 +1380,17 @@ pub(crate) enum Child {
          /// The contour it opened with.
          initial: craft::imaging::layer_style::Contour,
      },
@@ -1130,7 +1138,7 @@ index 73499f2..d045364 100644
  }
  
  /// The child of the Layer Style dialog `parent`.
-@@ -1416,6 +1404,11 @@ fn take_child(app: &mut PhotocraftApp, parent: DialogId) -> Option<Child> {
+@@ -1416,6 +1403,11 @@ fn take_child(app: &mut PhotocraftApp, parent: DialogId) -> Option<Child> {
      if app.layer_style_child.as_ref().is_some_and(|(p, _)| *p == parent) { app.layer_style_child.take().map(|(_, c)| c) } else { None }
  }
  
@@ -1142,7 +1150,7 @@ index 73499f2..d045364 100644
  /// The Layer Style dialog `parent` closed: its child goes with it.
  fn discard_child(app: &mut PhotocraftApp, parent: DialogId) {
      match take_child(app, parent) {
-@@ -1424,6 +1417,7 @@ fn discard_child(app: &mut PhotocraftApp, parent: DialogId) {
+@@ -1424,6 +1416,7 @@ fn discard_child(app: &mut PhotocraftApp, parent: DialogId) {
              color_picker::release_dropper(app, id);
          }
          Some(Child::Editor { id, .. }) => drop(app.framework.dialogs.take_by_id::<ContourEditorDialog>(id)),
@@ -1150,7 +1158,7 @@ index 73499f2..d045364 100644
          None => {}
      }
  }
-@@ -1510,12 +1504,15 @@ pub(crate) fn take(app: &mut PhotocraftApp, ctx: &egui::Context) {
+@@ -1510,12 +1503,15 @@ pub(crate) fn take(app: &mut PhotocraftApp, ctx: &egui::Context) {
              LayerStyleAsk::ResetToDefault(instance) => reset_to_default(app, id, instance),
              LayerStyleAsk::Contour(action) => contour::library_action(app, action),
              LayerStyleAsk::EditContour(request) => contour::open_editor(app, id, request),
