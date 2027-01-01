@@ -1,0 +1,73 @@
+name: Rapido
+# Revisa el codigo y arma una version para pruebas, menos optimizada, que guarda lo ya compilado. No se publica.
+on:
+  push:
+    branches: [main]
+    paths: ['interfaz-ps.patch', 'interfaz-ps-libs.patch', 'preparar.sh', '.github/workflows/rapido.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rapido
+  cancel-in-progress: true
+env:
+  CARGO_TARGET_DIR: D:\t
+  CARGO_INCREMENTAL: "0"
+  PHOTOCRAFT_BUILD_CHANNEL: stable
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+jobs:
+  revisar:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: mod }
+      - name: Preparar
+        shell: bash
+        run: bash mod/preparar.sh
+      - name: Verificar
+        shell: bash
+        working-directory: src
+        run: |
+          export CRAFT_I18N_DIR="$(cygpath -w "$PWD/../i18n")"
+          cargo check --release --locked --keep-going -p photocraft --features heif --target x86_64-pc-windows-msvc
+  armar:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: mod }
+      - name: Preparar
+        shell: bash
+        run: bash mod/preparar.sh
+      # La biblioteca lleva nuestros cambios y Cargo no mira si esos archivos cambiaron: la clave los incluye.
+      - uses: actions/cache/restore@v4
+        id: guardado
+        with:
+          path: D:\t
+          key: rapido-v0.25.0-${{ hashFiles('mod/interfaz-ps-libs.patch', 'mod/preparar.sh') }}
+      - name: Compilar
+        shell: bash
+        working-directory: src
+        run: |
+          export CRAFT_I18N_DIR="$(cygpath -w "$PWD/../i18n")"
+          cargo build --release --locked -p photocraft --features heif --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photocraft-ps-rapido
+          path: D:\t\x86_64-pc-windows-msvc\release\photocraft.exe
+          if-no-files-found: error
+      - name: Aligerar
+        if: steps.guardado.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cd /d/t; du -sh .; rm -f x86_64-pc-windows-msvc/release/*.pdb x86_64-pc-windows-msvc/release/*.exe x86_64-pc-windows-msvc/release/deps/*.pdb x86_64-pc-windows-msvc/release/deps/*.exe; du -sh .
+      - uses: actions/cache/save@v4
+        if: steps.guardado.outputs.cache-hit != 'true'
+        with:
+          path: D:\t
+          key: ${{ steps.guardado.outputs.cache-primary-key }}

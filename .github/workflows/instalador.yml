@@ -8,6 +8,10 @@ on:
       compilacion:
         description: Numero de la ejecucion que compilo photocraft.exe
         required: true
+      rapido:
+        description: Probar la version rapida (no se publica)
+        type: boolean
+        default: false
       publicar:
         description: Publicar el instalador como Release
         type: boolean
@@ -24,14 +28,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: photocraft-ps
+          name: photocraft-ps${{ inputs.rapido && '-rapido' || '' }}
           path: instalador/programa
           run-id: ${{ github.event.inputs.compilacion || github.event.workflow_run.id }}
           github-token: ${{ github.token }}
       - name: Licencias
         shell: bash
         run: |
-          git clone -q --depth 1 --branch v0.24.6 https://github.com/storytold/photocraft "$RUNNER_TEMP/src"
+          git clone -q --depth 1 --branch v0.25.0 https://github.com/storytold/photocraft "$RUNNER_TEMP/src"
           mkdir -p instalador/legal
           cp "$RUNNER_TEMP"/src/{LICENSE-MIT,LICENSE-APACHE,NOTICE,ATTRIBUTION.md} instalador/legal/
           cp -r "$RUNNER_TEMP/src/licenses" instalador/legal/
@@ -111,14 +115,14 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Publicar
-        if: steps.probar.outcome == 'success' && (inputs.publicar || contains(github.event.workflow_run.head_commit.message, '[publicar]'))
+        if: steps.probar.outcome == 'success' && !inputs.rapido && (inputs.publicar || contains(github.event.workflow_run.head_commit.message, '[publicar]'))
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          TAG=v0.24.6-ps
+          TAG=v0.25.0-ps
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "PhotoCraft PS 0.24.6" --notes-file instalador/notas.md
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "RZ Studio (PhotoCraft 0.25.0)" --notes-file instalador/notas.md
           fi
           gh release upload "$TAG" instalador/salida/Instalador-PhotoCraft-PS.exe --clobber

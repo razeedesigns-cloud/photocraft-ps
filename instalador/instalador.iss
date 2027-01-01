@@ -1,5 +1,5 @@
 ﻿#define Nombre "RZ Studio"
-#define Version "0.24.6"
+#define Version "0.25.0"
 
 [Setup]
 AppId={{7B0B6B52-6C0D-4B0E-9E55-0F5A3C1D2E46}

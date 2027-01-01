@@ -1,5 +1,5 @@
 diff --git a/crates/behavior/src/columns.rs b/crates/behavior/src/columns.rs
-index 7ab76226dc..955f448ab3 100644
+index 496386a897..73442ce166 100644
 --- a/crates/behavior/src/columns.rs
 +++ b/crates/behavior/src/columns.rs
 @@ -5,6 +5,9 @@ use smallvec::SmallVec;
@@ -23,10 +23,10 @@ index 7ab76226dc..955f448ab3 100644
          *cell = Rect::from_x_y_ranges(x, cell.y_range());
          at += if rtl { -width } else { width };
 diff --git a/crates/color-ui/src/ui/wheel.rs b/crates/color-ui/src/ui/wheel.rs
-index db5f1c8ee3..0e24416e12 100644
+index 70c3358ae6..90f59dc575 100644
 --- a/crates/color-ui/src/ui/wheel.rs
 +++ b/crates/color-ui/src/ui/wheel.rs
-@@ -401,7 +401,7 @@ impl Component for ColorWheel<'_> {
+@@ -468,7 +468,7 @@ impl Component for ColorWheel<'_> {
          ColorWheelStyle {
              metrics: Metrics::new(),
              least: tokens.size.plot.height,
@@ -616,10 +616,10 @@ index 0000000000..a8651f42a9
 +    }
 +}
 diff --git a/crates/draw/src/ui/gradient/map/mod.rs b/crates/draw/src/ui/gradient/map/mod.rs
-index 273ba5eb9d..4720f950c8 100644
+index 6ffe9d77cd..4720f950c8 100644
 --- a/crates/draw/src/ui/gradient/map/mod.rs
 +++ b/crates/draw/src/ui/gradient/map/mod.rs
-@@ -7,23 +7,27 @@
+@@ -7,26 +7,27 @@
  #[cfg(feature = "suite")]
  pub(crate) mod stories;
  
@@ -641,21 +641,25 @@ index 273ba5eb9d..4720f950c8 100644
 +use craft_ui::popover::Popover;
  use craft_ui::runtime::env::{Env, Label};
 -use craft_ui::style::TypeRole;
--use egui::{Response, Ui};
+-use craft_ui::{patterns::presets::ThumbInfo, primitives::ContentPainterCx};
+-use egui::{Rect, Response, Ui};
 +use egui::{Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2};
  use std::sync::Arc;
  
--use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, Sampler, StopColor, StopRows, StopRules};
+-use craft_color_ui::ui::gradient::{
+-    ColorStop, GradientEditor, GradientRamp, GradientStops, Sampler, StopColor, StopRows, StopRules, default_sampler,
+-};
 +use craft_color_ui::ui::gradient::{ColorStop, GradientStops, Sampler, StopColor};
  use serde::{Deserialize, Serialize};
  
+-use super::{GradientGroup, GradientRef, palette::item_of};
 +use super::preset_grid::{paint_bar, preset_grid, pressed, solid};
- use super::{GradientGroup, GradientRef};
++use super::{GradientGroup, GradientRef};
 +use editor_window::{Editing, WindowOutput};
  
  const MAX_STOPS: usize = 64;
  const MIN_STOPS: usize = 2;
-@@ -43,15 +47,36 @@ pub struct GradientMap {
+@@ -46,15 +47,36 @@ pub struct GradientMap {
      pub reverse: bool,
      /// Whether the mapped colours are dithered.
      pub dither: bool,
@@ -693,7 +697,7 @@ index 273ba5eb9d..4720f950c8 100644
  craft_ui::words! {
      /// The words of the Gradient Map editor.
      pub struct GradientMapWords {
-@@ -59,18 +84,51 @@ craft_ui::words! {
+@@ -62,18 +84,51 @@ craft_ui::words! {
          gradient_map: "gradientMap.title" = "Gradient Map";
          /// The stop bar.
          stops: "gradientMap.stops" = "Gradient stops";
@@ -751,7 +755,7 @@ index 273ba5eb9d..4720f950c8 100644
      }
  }
  
-@@ -84,13 +142,16 @@ pub struct GradientMapOutput {
+@@ -87,13 +142,16 @@ pub struct GradientMapOutput {
      pub event: Option<EditEvent<GradientMap>>,
      /// The colour of a stop to ask the user for.
      pub color_requested: Option<StopColor>,
@@ -772,10 +776,23 @@ index 273ba5eb9d..4720f950c8 100644
  #[must_use = "show the editor with `show`"]
  #[derive(Pattern, craft_ui::contract::Props)]
  pub struct GradientMapEditor<'a> {
-@@ -123,6 +184,21 @@ impl<'a> GradientMapEditor<'a> {
-         })
+@@ -113,6 +171,34 @@ impl<'a> GradientMapEditor<'a> {
+         GradientMapEditor { label: label.into(), value, presets: &[], sampler: None }
      }
  
++    /// A preset as Gradient Map uses it: opaque colour stops with centred midpoints.
++    fn preset_colors(&self, key: GradientRef) -> Option<impl Iterator<Item = ColorStop> + '_> {
++        let GradientRef::Item { group, item } = key else { return None };
++        let colors = &self.presets.get(group)?.items.get(item)?.stops.color;
++        (colors.len() >= MIN_STOPS).then(|| {
++            colors.iter().take(MAX_STOPS).map(|s| {
++                let mut stop = s.with_midpoint(0.5);
++                stop.color.a = 1.0;
++                stop
++            })
++        })
++    }
++
 +    /// The preset whose colours the map has, the one picked last where several have them.
 +    fn current(&self, base: &GradientMap, preferred: Option<GradientRef>) -> Option<GradientRef> {
 +        let matches = |&key: &GradientRef| {
@@ -794,7 +811,7 @@ index 273ba5eb9d..4720f950c8 100644
      /// Shows the editor across the available width.
      pub fn show(self, ui: &mut Ui) -> GradientMapOutput {
          let words = Env::of(ui).words::<GradientMapWords>();
-@@ -130,78 +206,85 @@ impl<'a> GradientMapEditor<'a> {
+@@ -120,99 +206,85 @@ impl<'a> GradientMapEditor<'a> {
          let label: Arc<str> = Arc::from(words.gradient_map.as_str());
          let set = |after: GradientMap| EditEvent::set(Mixed::Same(base.clone()), after, Arc::clone(&label), None);
          let mut event = None;
@@ -805,10 +822,11 @@ index 273ba5eb9d..4720f950c8 100644
 -        let (reverse_label, dither_label) = (words.reverse.clone(), words.dither.clone());
 +        let mut window = WindowOutput::default();
          let shown = Stack::new().label(self.label.clone()).show(ui, |ui, cx| {
--            let source = PresetSource::new(self.presets, PresetFns::new(preset_rows));
+-            let source = PresetSource::new(self.presets, PresetFns::new(preset_rows).thumb(paint_preset));
 -            // Stop tags identify host data, so they do not determine which preset's colours match.
 -            let matches = |&key: &GradientRef| {
--                self.preset_colors(key).is_some_and(|colors| colors.map(|s| s.with_tag(0)).eq(base.stops.color.iter().map(|s| s.with_tag(0))))
+-                preset_colors(self.presets, key)
+-                    .is_some_and(|colors| colors.map(|s| s.with_tag(0)).eq(base.stops.color.iter().map(|s| s.with_tag(0))))
 -            };
 -            let preferred = cx.keep::<PickedPreset>().0.filter(matches);
 -            let mut items =
@@ -825,7 +843,7 @@ index 273ba5eb9d..4720f950c8 100644
 -                .inner
 -                .flatten();
 -            if let Some(key) = picked
--                && let Some(colors) = self.preset_colors(key)
+-                && let Some(colors) = preset_colors(self.presets, key)
 -            {
 -                cx.keep::<PickedPreset>().0 = Some(key);
 -                event = Some(set(GradientMap { stops: GradientStops::new(colors.collect()), ..base.clone() }));
@@ -939,12 +957,31 @@ index 273ba5eb9d..4720f950c8 100644
 +const BAR_HEIGHT: f32 = 28.0;
 +const ARROW: f32 = 16.0;
 +const GRID: egui::Vec2 = vec2(338.0, 320.0);
-+
+ 
+-/// A preset as Gradient Map uses it: opaque colour stops with centred midpoints.
+-fn preset_colors(presets: &[GradientGroup], key: GradientRef) -> Option<impl Iterator<Item = ColorStop> + '_> {
+-    let colors = &item_of(presets, key)?.stops.color;
+-    (colors.len() >= MIN_STOPS).then(|| {
+-        colors.iter().take(MAX_STOPS).map(|s| {
+-            let mut stop = s.with_midpoint(0.5);
+-            stop.color.a = 1.0;
+-            stop
+-        })
+-    })
+-}
+-
+-fn paint_preset(presets: &&[GradientGroup], cx: &ContentPainterCx<'_>, rect: Rect, info: ThumbInfo<'_, GradientRef>) {
+-    let Some(colors) = preset_colors(presets, *info.key) else { return };
+-    let stops = GradientStops::new(colors.collect());
+-    let (radius, edge) = GradientRamp::chip_look(&cx.style_cx());
+-    let ramp = GradientRamp::colors(&stops, &default_sampler(StopRows::ColorOnly));
+-    GradientRamp::paint_chip(cx, rect, radius, &ramp, edge);
+-}
 +/// Whether the list of presets behind the arrow is open.
 +#[derive(Clone, Copy, Default)]
 +struct Listed(bool);
 diff --git a/crates/draw/src/ui/gradient/mod.rs b/crates/draw/src/ui/gradient/mod.rs
-index 311d029f57..7c8b68d0da 100644
+index 79875da051..6364c68b0c 100644
 --- a/crates/draw/src/ui/gradient/mod.rs
 +++ b/crates/draw/src/ui/gradient/mod.rs
 @@ -13,6 +13,7 @@ pub mod gradient_line;
@@ -955,10 +992,10 @@ index 311d029f57..7c8b68d0da 100644
  pub(crate) mod swatch;
  pub(crate) mod tile;
  
-@@ -20,7 +21,9 @@ pub use fill::{GradientFill, GradientStyle};
- pub use fill_editor::{GradientFillEditor, GradientFillEditorOutput, GradientFillWords};
- pub use gradient_line::{GradientLine, LineGradient, LinePart};
- pub use gradient_overlay::{GradientLineWords, GradientOverlay, GradientOverlayOutput, GradientOverlayStyle};
+@@ -22,7 +23,9 @@ pub use gradient_line::{GradientLine, LineGradient, LinePart};
+ pub use gradient_overlay::{
+     EllipticalGradientWords, GradientLineDraw, GradientLineWords, GradientOverlay, GradientOverlayOutput, GradientOverlayStyle,
+ };
 +pub use map::hosted::GradientEditorDialog;
  pub use map::{GradientMap, GradientMapEditor, GradientMapOutput};
  pub use palette::{GradientGroup, GradientItem, GradientPalette, GradientPaletteOutput, GradientRef, RampSampler};
@@ -967,7 +1004,7 @@ index 311d029f57..7c8b68d0da 100644
  pub use tile::{FocusOutline, GradientTile};
 diff --git a/crates/draw/src/ui/gradient/preset_grid.rs b/crates/draw/src/ui/gradient/preset_grid.rs
 new file mode 100644
-index 0000000000..832cfa6335
+index 0000000000..dc94331096
 --- /dev/null
 +++ b/crates/draw/src/ui/gradient/preset_grid.rs
 @@ -0,0 +1,301 @@
@@ -1071,7 +1108,7 @@ index 0000000000..832cfa6335
 +    vec![
 +        Entry::new(PresetAction::AppendDefaults, words.append_defaults.clone()),
 +        Entry::new(PresetAction::Import, words.import_gradients.clone()),
-+        Entry::new(PresetAction::Export, words.export_selected.clone()).enabled(false),
++        Entry::new(PresetAction::Export, words.export_selected.clone()).enabled(place),
 +        Entry::new(PresetAction::Rename, rename.clone()).enabled(place),
 +        Entry::new(PresetAction::Delete, delete.clone()).enabled(place),
 +        Entry::separator(),
@@ -1272,459 +1309,6 @@ index 0000000000..832cfa6335
 +    let (down, by_pointer) = response.ctx.input(|input| (input.pointer.primary_pressed(), input.pointer.primary_clicked()));
 +    (down && response.is_pointer_button_down_on()) || (response.clicked() && !by_pointer)
 +}
-diff --git a/crates/imaging/src/ui/layer_style/dialog.rs b/crates/imaging/src/ui/layer_style/dialog.rs
-index 1008284df3..0fbf149c6d 100644
---- a/crates/imaging/src/ui/layer_style/dialog.rs
-+++ b/crates/imaging/src/ui/layer_style/dialog.rs
-@@ -15,6 +15,7 @@ use egui::{Response, Ui};
- 
- use super::blending::{BlendingInput, blending_page};
- use super::contour::{ContourAction, ContourRequest, ContourSampler};
-+use super::gradient::GradientRequest;
- use super::labels::LayerStyleWords;
- use super::list::{LayerStyleCommand, ListAction, effect_list};
- use super::page::{PageInput, effect_page, push_edit};
-@@ -59,6 +60,9 @@ pub struct LayerStyleOutput {
-     /// over the request as a child of the Layer Style dialog, previews from its current contour and answers with
-     /// [`LayerStyleDialog::set_contour`].
-     pub edit_contour: Option<ContourRequest>,
-+    /// A gradient was pressed: the host opens its Gradient Editor over the request as a child of the Layer Style dialog,
-+    /// previews from its current gradient and answers with [`LayerStyleDialog::set_gradient`].
-+    pub edit_gradient: Option<GradientRequest>,
-     /// A parameter value the page shows from a default the draft lacks (a Pattern Overlay with no pattern shows the
-     /// first one): the instance, the parameter's key and the value. It is not an edit:
-     /// [`apply_view`](LayerStyleOutput::apply_view) writes it into the draft without an undo step.
-@@ -129,7 +133,6 @@ pub struct LayerStyleDialog<'a> {
-     user_contours: &'a [Contour],
-     sampler: Option<ContourSampler>,
-     style_presets: Option<&'a PresetSource<'a, String>>,
--    gradient_presets: &'a [(String, GradientStops)],
- }
- 
- impl<'a> LayerStyleDialog<'a> {
-@@ -148,16 +151,9 @@ impl<'a> LayerStyleDialog<'a> {
-             user_contours: &[],
-             sampler: None,
-             style_presets: None,
--            gradient_presets: &[],
-         }
-     }
- 
--    /// The gradient presets a Gradient field's select offers, by name. Without presets the field shows only the editor.
--    pub fn gradient_presets(mut self, presets: &'a [(String, GradientStops)]) -> Self {
--        self.gradient_presets = presets;
--        self
--    }
--
-     /// The effect tables in list order; Photoshop's ten ([`EffectSpec::photoshop`] for each of [`EffectKind::ALL`]) by
-     /// default. A kind without a spec is not listed.
-     pub fn specs(mut self, specs: &'a [EffectSpec]) -> Self {
-@@ -226,7 +222,6 @@ impl<'a> LayerStyleDialog<'a> {
-             user_contours,
-             sampler,
-             style_presets,
--            gradient_presets,
-         } = self;
-         let env = Env::of(ui);
-         let words = env.words::<LayerStyleWords>();
-@@ -260,7 +255,6 @@ impl<'a> LayerStyleDialog<'a> {
-                     patterns,
-                     user_contours,
-                     sampler,
--                    gradient_presets,
-                     channel_names,
-                     words: &words,
-                     units: &units,
-@@ -304,6 +298,7 @@ impl<'a> LayerStyleDialog<'a> {
-             reset_to_default: extras.reset_to_default,
-             contour_action: extras.contour_action,
-             edit_contour: extras.edit_contour,
-+            edit_gradient: extras.edit_gradient,
-             fill_default: extras.fill_default,
-         }
-     }
-@@ -344,6 +339,17 @@ impl<'a> LayerStyleDialog<'a> {
-         Self::set_param_by_key(draft, key, StyleValue::Contour(contour))
-     }
- 
-+    /// Answers a [`GradientRequest`] the dialog made: sets the gradient parameter its key names to `stops`, and the
-+    /// effect's smoothness (0..=100) where one is given. Returns false, changing nothing, for a key that names no instance
-+    /// of `draft`.
-+    pub fn set_gradient(draft: &mut LayerStyleDraft, key: &str, stops: GradientStops, smoothness: Option<f64>) -> bool {
-+        let Some((effect, _)) = key.split_once('/') else { return false };
-+        if let Some(smoothness) = smoothness {
-+            Self::set_param_by_key(draft, &format!("{effect}/smoothness"), StyleValue::Number(smoothness));
-+        }
-+        Self::set_param_by_key(draft, key, StyleValue::Gradient(stops))
-+    }
-+
-     fn set_param_by_key(draft: &mut LayerStyleDraft, key: &str, value: StyleValue) -> bool {
-         let Some((id, field)) = key.split_once('/') else { return false };
-         let Some(id) = EffectId::from_key(id).filter(|id| draft.style.effect(*id).is_some()) else { return false };
-@@ -369,7 +375,6 @@ struct PageEnv<'a> {
-     patterns: &'a PresetSource<'a, String>,
-     user_contours: &'a [Contour],
-     sampler: Option<ContourSampler>,
--    gradient_presets: &'a [(String, GradientStops)],
-     channel_names: &'a [String],
-     words: &'a LayerStyleWords,
-     units: &'a craft_ui::runtime::env::Units,
-@@ -384,6 +389,7 @@ struct Extras {
-     reset_to_default: Option<EffectId>,
-     contour_action: Option<ContourAction>,
-     edit_contour: Option<ContourRequest>,
-+    edit_gradient: Option<GradientRequest>,
-     fill_default: Option<(EffectId, String, StyleValue)>,
- }
- 
-@@ -472,7 +478,6 @@ impl Work {
-                     patterns: env.patterns,
-                     user_contours: env.user_contours,
-                     sampler: env.sampler,
--                    gradient_presets: env.gradient_presets,
-                     words,
-                     units: env.units,
-                 };
-@@ -481,6 +486,7 @@ impl Work {
-                 self.extras.pick_color = out.pick_color;
-                 self.extras.contour_action = out.contour_action;
-                 self.extras.edit_contour = out.edit_contour;
-+                self.extras.edit_gradient = out.edit_gradient;
-                 self.extras.make_default = out.make_default.map(|params| (instance.kind, params));
-                 self.extras.reset_to_default = out.reset_to_default.then_some(id);
-                 self.extras.fill_default = out.fill_default.map(|(key, value)| (id, key, value));
-diff --git a/crates/imaging/src/ui/layer_style/gradient.rs b/crates/imaging/src/ui/layer_style/gradient.rs
-new file mode 100644
-index 0000000000..5ecfadaf72
---- /dev/null
-+++ b/crates/imaging/src/ui/layer_style/gradient.rs
-@@ -0,0 +1,84 @@
-+//! The Gradient field: the gradient as a bar with an arrow at its end, as the reference application shows it. A press
-+//! asks the host for the Gradient Editor.
-+
-+use craft_color_ui::gradient::GradientStops;
-+use craft_color_ui::ui::gradient::{GradientRamp, StopRows, default_sampler};
-+use craft_theme::{Rgba, Srgba};
-+use craft_ui::runtime::env::Env;
-+use egui::{Color32, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
-+
-+/// A request to open the Gradient Editor on a gradient: `key` names what the gradient belongs to (the field).
-+#[derive(Clone, Debug, PartialEq)]
-+#[non_exhaustive]
-+pub struct GradientRequest {
-+    /// What the gradient belongs to: `"{instance id}/{parameter key}"`.
-+    pub key: String,
-+    /// The gradient to edit.
-+    pub stops: GradientStops,
-+    /// How far its mix is smoothed, 0..=100, where the effect keeps it.
-+    pub smoothness: Option<f64>,
-+}
-+
-+impl GradientRequest {
-+    /// A request to edit `stops`, which belong to `key`.
-+    #[must_use]
-+    pub fn new(key: impl Into<String>, stops: GradientStops, smoothness: Option<f64>) -> Self {
-+        Self { key: key.into(), stops, smoothness }
-+    }
-+}
-+
-+/// The bar's size, and the width of the arrow's cell at its end.
-+const BAR: Vec2 = vec2(150.0, 24.0);
-+const ARROW: f32 = 16.0;
-+
-+/// Shows `stops` as a bar named `name`; whether it was pressed.
-+pub(super) fn gradient_bar(ui: &mut Ui, name: &str, stops: &GradientStops) -> bool {
-+    let env = Env::of(ui);
-+    let colors = &env.tokens.tokens().color;
-+    let solid = |color: Rgba| Color32::from(Srgba::from(color));
-+    let (room, response) = ui.allocate_exact_size(BAR, Sense::click());
-+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name));
-+    let edge = solid(if response.hovered() || response.has_focus() { colors.text.normal } else { colors.line.control_edge });
-+    let bar = Rect::from_min_max(room.min, pos2(room.right() - ARROW, room.bottom()));
-+    ramp(ui, bar.shrink(1.0), stops);
-+    let painter = ui.painter();
-+    painter.rect_stroke(bar, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
-+    let at = pos2(bar.right() + ARROW / 2.0, bar.center().y);
-+    let arrow = vec![at + vec2(-3.5, -1.5), at + vec2(0.0, 2.0), at + vec2(3.5, -1.5)];
-+    painter.add(Shape::line(arrow, Stroke::new(1.25, solid(colors.text.normal))));
-+    pressed(&response)
-+}
-+
-+/// The gradient from left to right over a grid that shows where it is translucent.
-+fn ramp(ui: &Ui, rect: Rect, stops: &GradientStops) {
-+    const SIDE: f32 = 5.0;
-+    let colors = GradientRamp::colors(stops, &default_sampler(StopRows::Split));
-+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
-+    if colors.iter().any(|(_, color)| color.a < 1.0) {
-+        painter.rect_filled(rect, 0.0, Color32::from_gray(204));
-+        let (columns, rows) = ((rect.width() / SIDE).ceil() as usize, (rect.height() / SIDE).ceil() as usize);
-+        for (x, y) in (0..rows).flat_map(|y| (0..columns).map(move |x| (x, y))).filter(|(x, y)| (x + y) % 2 == 1) {
-+            painter.rect_filled(Rect::from_min_size(rect.min + vec2(x as f32, y as f32) * SIDE, Vec2::splat(SIDE)), 0.0, Color32::WHITE);
-+        }
-+    }
-+    let mut mesh = Mesh::default();
-+    for (at, color) in &colors {
-+        let x = rect.left() + rect.width() * at;
-+        let base = mesh.vertices.len() as u32;
-+        let color = Color32::from(*color);
-+        mesh.colored_vertex(Pos2::new(x, rect.top()), color);
-+        mesh.colored_vertex(Pos2::new(x, rect.bottom()), color);
-+        if base >= 2 {
-+            mesh.add_triangle(base - 2, base - 1, base);
-+            mesh.add_triangle(base - 1, base + 1, base);
-+        }
-+    }
-+    painter.add(Shape::mesh(mesh));
-+}
-+
-+/// Whether `response` was pressed. It acts on the press, so a slow frame between press and release loses nothing: egui
-+/// drops a click whose release comes 0.8 s late. A second pass of the same frame has no press left to act on.
-+fn pressed(response: &egui::Response) -> bool {
-+    let (down, by_pointer) = response.ctx.input(|input| (input.pointer.primary_pressed(), input.pointer.primary_clicked()));
-+    (down && response.is_pointer_button_down_on()) || (response.clicked() && !by_pointer)
-+}
-diff --git a/crates/imaging/src/ui/layer_style/hosted.rs b/crates/imaging/src/ui/layer_style/hosted.rs
-index 0ca93e780d..884793cef6 100644
---- a/crates/imaging/src/ui/layer_style/hosted.rs
-+++ b/crates/imaging/src/ui/layer_style/hosted.rs
-@@ -22,7 +22,7 @@ use egui::{Context, Rect, Response, Ui, Vec2};
- 
- use super::contour::ContourSampler;
- use super::labels::LayerStyleWords;
--use super::{ContourAction, ContourRequest, LayerStyleDialog, LayerStyleOutput};
-+use super::{ContourAction, ContourRequest, GradientRequest, LayerStyleDialog, LayerStyleOutput};
- use crate::layer_style::{
-     Contour, EffectId, EffectKind, EffectSpec, FieldKind, LayerStyle, LayerStyleDraft, LayerStylePage, StyleParams, StyleValue,
- };
-@@ -47,12 +47,15 @@ pub enum LayerStyleAsk {
-     /// A contour thumbnail was clicked: the app opens a [`ContourEditorDialog`](super::ContourEditorDialog) as a child
-     /// of this dialog and answers with [`HostedLayerStyle::set_contour`].
-     EditContour(ContourRequest),
-+    /// A gradient was pressed: the app opens its Gradient Editor as a child of this dialog and answers with
-+    /// [`HostedLayerStyle::set_gradient`].
-+    EditGradient(GradientRequest),
- }
- 
- impl LayerStyleOutput {
-     /// The asks of this pass, in the order [`LayerStyleAsk`] lists them.
-     fn asks(self) -> impl Iterator<Item = LayerStyleAsk> {
--        let LayerStyleOutput { pick_color, apply_style, make_default, reset_to_default, contour_action, edit_contour, .. } = self;
-+        let LayerStyleOutput { pick_color, apply_style, make_default, reset_to_default, contour_action, edit_contour, edit_gradient, .. } = self;
-         [
-             pick_color.map(LayerStyleAsk::PickColor),
-             apply_style.map(LayerStyleAsk::ApplyStyle),
-@@ -60,6 +63,7 @@ impl LayerStyleOutput {
-             reset_to_default.map(LayerStyleAsk::ResetToDefault),
-             contour_action.map(LayerStyleAsk::Contour),
-             edit_contour.map(LayerStyleAsk::EditContour),
-+            edit_gradient.map(LayerStyleAsk::EditGradient),
-         ]
-         .into_iter()
-         .flatten()
-@@ -160,7 +164,6 @@ pub struct HostedLayerStyle {
-     user_contours: Vec<Contour>,
-     sampler: Option<ContourSampler>,
-     styles: Option<PresetSource<'static, String>>,
--    gradient_presets: Vec<(String, GradientStops)>,
-     canvas: Option<egui::Id>,
-     preview_thumb: Option<Arc<PreviewPaint>>,
-     asks: Vec<LayerStyleAsk>,
-@@ -190,7 +193,6 @@ impl HostedLayerStyle {
-             user_contours: Vec::new(),
-             sampler: None,
-             styles: None,
--            gradient_presets: Vec::new(),
-             canvas: None,
-             preview_thumb: None,
-             asks: Vec::new(),
-@@ -262,13 +264,6 @@ impl HostedLayerStyle {
-         self
-     }
- 
--    /// [`LayerStyleDialog::gradient_presets`].
--    #[must_use]
--    pub fn gradient_presets(mut self, presets: Vec<(String, GradientStops)>) -> Self {
--        self.gradient_presets = presets;
--        self
--    }
--
-     /// The painter of the preview swatch: `paint` draws the draft's style into the swatch rect. Without one the footer
-     /// has no swatch.
-     #[must_use]
-@@ -322,6 +317,11 @@ impl HostedLayerStyle {
-     pub fn set_contour(&mut self, key: &str, contour: Contour) -> bool {
-         LayerStyleDialog::set_contour(&mut self.draft, key, contour)
-     }
-+
-+    /// Answers a [`LayerStyleAsk::EditGradient`]: [`LayerStyleDialog::set_gradient`] on the draft.
-+    pub fn set_gradient(&mut self, key: &str, stops: GradientStops, smoothness: Option<f64>) -> bool {
-+        LayerStyleDialog::set_gradient(&mut self.draft, key, stops, smoothness)
-+    }
- }
- 
- impl StackDialog for HostedLayerStyle {
-@@ -345,7 +345,6 @@ impl StackDialog for HostedLayerStyle {
-             user_contours,
-             sampler,
-             styles,
--            gradient_presets,
-             canvas,
-             preview_thumb,
-             asks,
-@@ -381,8 +380,7 @@ impl StackDialog for HostedLayerStyle {
-                 }
-                 let mut body = LayerStyleDialog::new(label.clone(), draft, channel_names.as_slice())
-                     .blend_modes(blend_modes.as_slice())
--                    .user_contours(user_contours.as_slice())
--                    .gradient_presets(gradient_presets.as_slice());
-+                    .user_contours(user_contours.as_slice());
-                 if let Some(modes) = blending_options_modes.as_deref() {
-                     body = body.blending_options_modes(modes);
-                 }
-diff --git a/crates/imaging/src/ui/layer_style/mod.rs b/crates/imaging/src/ui/layer_style/mod.rs
-index dcece62470..f43fc9474c 100644
---- a/crates/imaging/src/ui/layer_style/mod.rs
-+++ b/crates/imaging/src/ui/layer_style/mod.rs
-@@ -26,6 +26,7 @@ pub(crate) mod blend_if;
- mod blending;
- pub(crate) mod contour;
- pub(crate) mod dialog;
-+mod gradient;
- pub(crate) mod hosted;
- mod labels;
- mod list;
-@@ -40,6 +41,7 @@ pub use contour::{
-     from_curve, to_curve,
- };
- pub use dialog::{LayerStyleDialog, LayerStyleOutput};
-+pub use gradient::GradientRequest;
- pub use hosted::{HostedLayerStyle, LayerStyleAsk};
- pub use labels::LayerStyleWords;
- pub use list::LayerStyleCommand;
-diff --git a/crates/imaging/src/ui/layer_style/page.rs b/crates/imaging/src/ui/layer_style/page.rs
-index c6eccc825f..80ef4b39a1 100644
---- a/crates/imaging/src/ui/layer_style/page.rs
-+++ b/crates/imaging/src/ui/layer_style/page.rs
-@@ -2,7 +2,6 @@
- 
- use craft_behavior::{EditEvent, EditEvents, Mixed, NumberCodec};
- use craft_color_ui::gradient::GradientStops;
--use craft_color_ui::ui::gradient::GradientEditor;
- use craft_theme::variant::Tone;
- use craft_theme::{Srgba, TypeRole};
- use craft_ui::buttons::Button;
-@@ -22,6 +21,7 @@ use egui::Ui;
- 
- use super::blending::BlendingOp;
- use super::contour::{ContourAction, ContourField, ContourKey, ContourRequest, ContourSampler, contour_source};
-+use super::gradient::{GradientRequest, gradient_bar};
- use super::labels::LayerStyleWords;
- use crate::layer_style::{
-     Contour, EffectField, EffectId, EffectInstance, EffectSpec, FieldKind, FieldUnit, LayerStyle, LayerStyleDraft, StyleParams, StyleValue,
-@@ -77,7 +77,6 @@ pub(super) struct PageInput<'a> {
-     pub patterns: &'a PresetSource<'a, String>,
-     pub user_contours: &'a [Contour],
-     pub sampler: Option<ContourSampler>,
--    pub gradient_presets: &'a [(String, GradientStops)],
-     pub words: &'a LayerStyleWords,
-     pub units: &'a Units,
- }
-@@ -94,6 +93,8 @@ pub(super) struct PageOutput {
-     pub contour_action: Option<ContourAction>,
-     /// A click on a contour field's thumbnail: the key `"{instance id}/{parameter key}"` and the contour.
-     pub edit_contour: Option<ContourRequest>,
-+    /// The Gradient field was pressed: the host opens its Gradient Editor on the request.
-+    pub edit_gradient: Option<GradientRequest>,
-     /// Make Default: the page's shown values (the defaults under the instance's).
-     pub make_default: Option<StyleParams>,
-     /// Reset to Default was pressed.
-@@ -113,9 +114,7 @@ pub(super) struct PageOutput {
- /// - `Color`: a `Swatch`; a click or Space reports `pick_color`.
- /// - `Blend`: a `Select` over `blend_modes`; a value missing from the list shows as its key.
- /// - `Choice`: a `Select` over the options; a missing value shows the first.
--/// - `Gradient`: a `GradientEditor` under a `Select` of the host's gradient presets (none without presets), with Custom
--///   first while the stops match no preset; a pick is one edit of the stops, an editor click on a stop's colour reports
--///   `pick_color` keyed `"{instance id}/{parameter key}/{stop index}"`.
-+/// - `Gradient`: the gradient as a bar; a press reports `edit_gradient`, which the host answers with its Gradient Editor.
- /// - `GradientMethod`: Smooth, Perceptual, Linear, Classic, with Custom first while the value names none of them.
- /// - `Pattern`: a `PresetPicker` over `patterns`; an empty value shows the first pattern and reports it as
- ///   `fill_default`, not as an edit.
-@@ -263,40 +262,13 @@ fn field_row(ui: &mut Ui, input: &PageInput<'_>, field: &EffectField, shown: &St
-                 Some(StyleValue::Gradient(stops)) => stops.clone(),
-                 _ => GradientStops::default(),
-             };
--            let presets = input.gradient_presets;
--            let matching = presets.iter().find(|(_, preset)| *preset == stops).map(|(name, _)| name.as_str());
--            let shown_field = Field::new(label.clone())
--                .id_salt(key)
--                .show(ui, |ui, _| {
--                    Stack::new()
--                        .show(ui, |ui, _| {
--                            // The select offers a choice only with presets; "Custom" stands for stops that match none.
--                            let preset = (!presets.is_empty()).then(|| {
--                                let mut entries = Vec::new();
--                                if matching.is_none() {
--                                    entries.push(Entry::new(String::new(), words.custom.clone()));
--                                }
--                                entries.extend(presets.iter().map(|(name, _)| Entry::new(name.clone(), Label::from(name.clone()))));
--                                Select::new(label.clone(), Bind::given(matching.unwrap_or_default().to_owned()), &entries).show(ui)
--                            });
--                            let editor = GradientEditor::new(label.clone(), Bind::given(stops.clone())).show(ui);
--                            (preset, editor)
--                        })
--                        .inner
--                })
--                .inner
--                .flatten();
--            if let Some((preset, editor)) = shown_field {
--                if let Some(preset) = preset {
--                    let chosen = |name: &String| presets.iter().find(|(n, _)| n == name).map_or_else(|| stops.clone(), |(_, preset)| preset.clone());
--                    push_edit(&mut out.edit, style_edit(&preset, input.style, |name| param(StyleValue::Gradient(chosen(name)))));
--                }
--                push_edit(&mut out.edit, style_edit(&editor.edit, input.style, |v| param(StyleValue::Gradient(v.clone()))));
--                if let Some(stop) = editor.color_requested {
--                    let mut request = stop.request;
--                    request.key = format!("{}/{key}/{}", id.key(), stop.index);
--                    out.pick_color = Some(request.title(words.color_picker_title.clone()));
--                }
-+            let pressed = Field::new(label.clone()).id_salt(key).show(ui, |ui, _| gradient_bar(ui, label.as_str(), &stops)).inner;
-+            if pressed == Some(true) {
-+                let smoothness = match shown.get("smoothness") {
-+                    Some(StyleValue::Number(value)) => Some(*value),
-+                    _ => None,
-+                };
-+                out.edit_gradient = Some(GradientRequest::new(format!("{}/{key}", id.key()), stops, smoothness));
-             }
-         }
-         FieldKind::GradientMethod => {
-diff --git a/crates/imaging/src/ui/layer_style/stories.rs b/crates/imaging/src/ui/layer_style/stories.rs
-index 451aaf7135..b6d81e343a 100644
---- a/crates/imaging/src/ui/layer_style/stories.rs
-+++ b/crates/imaging/src/ui/layer_style/stories.rs
-@@ -63,15 +63,6 @@ fn blend_modes(words: &LayerStyleStoryWords) -> Vec<Entry<String>> {
-     blend_entries(&keys, |entry| Label::from(entry.key.clone()))
- }
- 
--/// Two gradient presets for the Gradient Overlay story's select.
--fn gradient_presets(words: &LayerStyleStoryWords) -> Vec<(String, GradientStops)> {
--    let stop = |location: f32, hex: &str| ColorStop::new(location, Srgba::from_hex(hex).unwrap_or(Srgba::BLACK));
--    vec![
--        (words.gradient_sunset.as_str().to_owned(), GradientStops::new(vec![stop(0.0, "#ff7a18"), stop(1.0, "#af002d")])),
--        (words.gradient_sky.as_str().to_owned(), GradientStops::new(vec![stop(0.0, "#ffffff"), stop(1.0, "#2a7bde")])),
--    ]
--}
--
- fn pattern_rows(_: &(), env: &Env) -> Vec<PresetRow<String>> {
-     let words = env.words::<LayerStyleStoryWords>();
-     vec![
-@@ -114,7 +105,6 @@ fn host(ui: &mut Ui, data: &mut StoryData, start: impl FnOnce() -> LayerStyleDra
-         HostedLayerStyle::new("Layer Style", start(), names)
-             .blend_modes(blend_modes(&words))
-             .patterns(PresetSource::new((), PresetFns::new(pattern_rows)))
--            .gradient_presets(gradient_presets(&words))
-             .style_presets(PresetSource::new((), PresetFns::new(style_rows).thumb(checker)))
-     })
- }
 diff --git a/crates/imaging/src/ui/raw_develop/camera.rs b/crates/imaging/src/ui/raw_develop/camera.rs
 new file mode 100644
 index 0000000000..4977db50d2
@@ -2970,13 +2554,13 @@ index 0000000000..4977db50d2
 +    out
 +}
 diff --git a/crates/imaging/src/ui/raw_develop/commands.rs b/crates/imaging/src/ui/raw_develop/commands.rs
-index 9787243772..6d77ebf0b8 100644
+index 5adfe8fbc3..8e541cd06d 100644
 --- a/crates/imaging/src/ui/raw_develop/commands.rs
 +++ b/crates/imaging/src/ui/raw_develop/commands.rs
-@@ -15,6 +15,9 @@ pub enum RawDevelopCommands {
-     /// Shows the picture before the settings while held.
-     #[command(modal = "in_dialogs", label = "Before", kind = "momentary", default = "Y")]
-     Before,
+@@ -18,6 +18,9 @@ pub enum RawDevelopCommands {
+     /// Shows the picture before the settings until pressed again: the button under the preview.
+     #[command(modal = "in_dialogs", label = "Show Before", kind = "toggle", default = "\\")]
+     ShowBefore,
 +    /// Shows the picture before and after the settings side by side, or only after.
 +    #[command(modal = "in_dialogs", label = "Before/After", default = "Q")]
 +    Compare,
@@ -3156,7 +2740,7 @@ index 036679fa1f..bf3918b298 100644
      Wheel { word: |w| &w.wheel_midtones, get: |s| &s.grade_midtones, get_mut: |s| &mut s.grade_midtones },
      Wheel { word: |w| &w.wheel_highlights, get: |s| &s.grade_highlights, get_mut: |s| &mut s.grade_highlights },
 diff --git a/crates/imaging/src/ui/raw_develop/mod.rs b/crates/imaging/src/ui/raw_develop/mod.rs
-index d528e75d36..465f36c674 100644
+index 561172c4b4..b736815100 100644
 --- a/crates/imaging/src/ui/raw_develop/mod.rs
 +++ b/crates/imaging/src/ui/raw_develop/mod.rs
 @@ -14,6 +14,7 @@
@@ -3177,9 +2761,9 @@ index d528e75d36..465f36c674 100644
  
  use craft_behavior::edit_history::Step;
  use craft_behavior::kurbo::Rect as DocRect;
-@@ -41,20 +41,22 @@ use craft_theme::TypeRole;
- use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, ZoomTool};
- use craft_ui::contract::{Bind, Pattern, Politeness, Remember as _, Show as _, ShowContainer as _, announce};
+@@ -42,20 +42,22 @@ use craft_ui::buttons::ToggleButton;
+ use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ViewCommands, ZoomTool};
+ use craft_ui::contract::{Bind, Pattern, Politeness, Props as _, Remember as _, Scroll, Show as _, ShowContainer as _, announce};
  use craft_ui::dialog::{
 -    DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
 -    FullWindowWorkspace, FullWindowZoomBar, WorkspaceCx, WorkspacePass, serde_fields, set_serde_field,
@@ -3190,8 +2774,8 @@ index d528e75d36..465f36c674 100644
  use craft_ui::layout_components::{Row, Stack};
  use craft_ui::primitives::Checker;
  use craft_ui::runtime::commands::{CommandSet as _, CommandState, Commands as _, FirePhase};
--use craft_ui::runtime::env::{Env, Label};
-+use craft_ui::runtime::env::{Env, Label, ThemeScope, with_env};
+-use craft_ui::runtime::env::{Env, Label, WheelScope, with_env};
++use craft_ui::runtime::env::{Env, Label, ThemeScope, WheelScope, with_env};
  use craft_ui::runtime::memory::{SaveKey, run_value, saved_value, set_run_value, set_saved_value};
  use craft_ui::runtime::pending::Pending;
  use craft_ui::runtime::windows::WindowSpec;
@@ -3205,7 +2789,7 @@ index d528e75d36..465f36c674 100644
  
  pub use commands::RawDevelopCommands;
  pub use controls::{RawDevelopPanel, RawDevelopPanelOutput};
-@@ -75,6 +77,10 @@ use crate::ui::live_preview::settings_hash;
+@@ -76,6 +78,10 @@ use crate::ui::live_preview::settings_hash;
  use crate::ui::scopes::{ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePanel, ScopePanelState, ScopeSettings};
  use grid::Mark;
  
@@ -3216,7 +2800,7 @@ index d528e75d36..465f36c674 100644
  /// The saved slot of the scope's settings, shared by every open of the workspace.
  const SCOPE_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.scope");
  /// The saved slot of how the raws are browsed (grid view, sort, filmstrip orientation and what its tiles show).
-@@ -353,8 +359,6 @@ enum RawTool {
+@@ -354,8 +360,6 @@ enum RawTool {
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  enum Footer {
      Finish(RawFinish),
@@ -3225,7 +2809,7 @@ index d528e75d36..465f36c674 100644
      Cancel,
  }
  
-@@ -384,6 +388,10 @@ enum Action {
+@@ -385,6 +389,10 @@ enum Action {
      Saved(SaveImagesOptions),
      /// Stop Saving.
      StopSaving,
@@ -3236,18 +2820,21 @@ index d528e75d36..465f36c674 100644
  }
  
  /// The RAW Develop workspace, titled "RAW Develop (name)" or "RAW Develop Filter (layer)".
-@@ -452,9 +460,9 @@ pub struct RawDevelopWorkspace {
+@@ -455,12 +463,12 @@ pub struct RawDevelopWorkspace {
      /// A batch of automation fields runs: what waits for it to succeed.
      batch: Option<Batch>,
      navigation: NavigationOptions,
 -    checkerboard: Option<Checker>,
      view: FullWindowView,
+     /// Show Before is on: the before picture shows until it is pressed again.
      before: bool,
+     /// Y is held: the before picture shows while it is, whatever Show Before is.
+     held_before: bool,
 +    look: camera::Look,
      tool: RawTool,
      zoom_tool: Option<ZoomTool>,
      canvas: Option<Id>,
-@@ -470,7 +478,6 @@ pub struct RawDevelopWorkspace {
+@@ -476,7 +484,6 @@ pub struct RawDevelopWorkspace {
      /// The Alt-drag of Exposure, Whites or Blacks that shows the clipping overlay while it lasts.
      diagnostic: Option<ClippingDiagnostic>,
      status: Option<Label>,
@@ -3255,18 +2842,19 @@ index d528e75d36..465f36c674 100644
      /// The develop a slider drag's newer settings wait behind.
      coalesce: preview::Coalesce,
      queued: Vec<RawDevelopEvent>,
-@@ -521,9 +528,9 @@ impl RawDevelopWorkspace {
+@@ -527,10 +534,10 @@ impl RawDevelopWorkspace {
              filmstrip: open.filmstrip,
              current: open.current,
              navigation: open.navigation,
 -            checkerboard: open.checkerboard,
              view: FullWindowView::new(),
              before: false,
+             held_before: false,
 +            look: camera::Look::default(),
              tool: RawTool::default(),
              zoom_tool: None,
              canvas: None,
-@@ -536,7 +543,6 @@ impl RawDevelopWorkspace {
+@@ -543,7 +550,6 @@ impl RawDevelopWorkspace {
              sampler_cache: SamplerCache::default(),
              diagnostic: None,
              status: None,
@@ -3274,7 +2862,7 @@ index d528e75d36..465f36c674 100644
              coalesce: preview::Coalesce::default(),
              queued: Vec::new(),
              requested: None,
-@@ -1187,397 +1193,407 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1202,413 +1208,408 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
          if self.target == RawTarget::OpenRaw {
              plan.push((Footer::Finish(RawFinish::Done), finishing(FooterButton::new(words.done.clone(), DialogRole::Other))));
          }
@@ -3308,10 +2896,10 @@ index d528e75d36..465f36c674 100644
 -                let settings = w.settings.clone();
 -                let demosaic = w.demosaic;
 -                let original = w.original.clone();
--                let (before, floating_now) = (w.before, w.floating);
+-                let (before, floating_now) = (w.shows_before(), w.floating);
 -                let (at, has_selection) = (w.hover, source.has_selection());
 -                let (offers_save, save_on, progress) = (!w.save_formats.is_empty(), w.save_enabled(RawDevelopCommands::SaveImages), w.save_progress);
--                FullWindowSide::new(words.settings.clone()).fill_rest().show(ui, |ui, _| {
+-                FullWindowSide::new(words.settings.clone()).headerless().unscrolled().fill_rest().show(ui, |ui, _| {
 -                    Row::new().show(ui, |ui, _| {
 -                        if offers_save && save_images::save_button(ui, &save_words, save_on) {
 -                            actions.borrow_mut().push(Action::Save(RawDevelopCommands::SaveImages));
@@ -3322,28 +2910,6 @@ index d528e75d36..465f36c674 100644
 -                        && save_images::progress_row(ui, progress, &save_words)
 -                    {
 -                        actions.borrow_mut().push(Action::StopSaving);
--                    }
--                    let mut floating = floating_now;
--                    if let Some(state) = w.scope.as_mut()
--                        && !floating_now
--                    {
--                        let region = state.settings.selected_region;
--                        let mut out = None;
--                        source.scope(before, region, at, &mut |frame| {
--                            let strip = RawScopeStrip::new(&mut *state, frame.as_ref(), Bind::given(settings.clone()))
--                                .floating(Bind::bound(&mut floating))
--                                .has_selection(has_selection)
--                                .show(ui);
--                            out = Some(strip);
--                        });
--                        // A source that shows no frame still gets its strip.
--                        let strip = out.unwrap_or_else(|| {
--                            RawScopeStrip::new(&mut *state, None, Bind::given(settings.clone()))
--                                .floating(Bind::bound(&mut floating))
--                                .has_selection(has_selection)
--                                .show(ui)
--                        });
--                        actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
 +        let set_look = |overrides: &mut craft_ui::runtime::env::Overrides| {
 +            overrides.values.set(DialogButtonLook::Quiet).set(NumberLook::Inline);
 +        };
@@ -3370,26 +2936,57 @@ index d528e75d36..465f36c674 100644
 +                        w.end_gesture(&ctx, CancelReason::UndoDuringGesture);
 +                        actions.borrow_mut().push(Action::Step(step));
                      }
--                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
--                    if let Some(demosaic) = demosaic {
--                        panel = panel.demosaic(demosaic);
+-                    let mut floating = floating_now;
+-                    if let Some(state) = w.scope.as_mut()
+-                        && !floating_now
+-                    {
+-                        let region = state.settings.selected_region;
+-                        let mut out = None;
+-                        source.scope(before, region, at, &mut |frame| {
+-                            let strip = RawScopeStrip::new(&mut *state, frame.as_ref(), Bind::given(settings.clone()))
+-                                .floating(Bind::bound(&mut floating))
+-                                .has_selection(has_selection)
+-                                .show(ui);
+-                            out = Some(strip);
+-                        });
+-                        // A source that shows no frame still gets its strip.
+-                        let strip = out.unwrap_or_else(|| {
+-                            RawScopeStrip::new(&mut *state, None, Bind::given(settings.clone()))
+-                                .floating(Bind::bound(&mut floating))
+-                                .has_selection(has_selection)
+-                                .show(ui)
+-                        });
+-                        actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
 +                    for (command, enabled) in &settings_states {
 +                        cx.publish(*command, CommandState::new().enabled(*enabled));
                      }
--                    let out = panel.show(ui);
--                    let mut queued = actions.borrow_mut();
--                    queued.extend(out.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
--                    if out.auto {
--                        queued.push(Action::Auto);
+-                    // Scroll only the controls so the docked histogram stays in view. The wheel and a trackpad scroll
+-                    // them and never move a value, focused or not (photocraft#23834).
+-                    let controls = Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| {
+-                        with_env(
+-                            ui,
+-                            |set| set.wheel = Some(WheelScope::Scroll),
+-                            |ui| {
+-                                let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
+-                                if let Some(demosaic) = demosaic {
+-                                    panel = panel.demosaic(demosaic);
+-                                }
+-                                panel.show(ui)
+-                            },
+-                        )
+-                    });
+-                    if let Some(out) = controls.inner {
+-                        let mut queued = actions.borrow_mut();
+-                        queued.extend(out.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
+-                        if out.auto {
+-                            queued.push(Action::Auto);
+-                        }
+-                        if let Some(next) = out.demosaic {
+-                            queued.push(Action::Demosaic(next));
+-                        }
 +                    let mut view = w.view;
 +                    while let Some((command, _)) = cx.take_command::<ViewCommands>() {
 +                        view.apply(command);
-                     }
--                    if let Some(next) = out.demosaic {
--                        queued.push(Action::Demosaic(next));
-+                    w.view = view;
-+                    for (command, state) in w.command_states() {
-+                        cx.publish(command, state);
                      }
 -                    w.floating = floating;
 -                });
@@ -3418,10 +3015,14 @@ index d528e75d36..465f36c674 100644
 -                            actions.borrow_mut().push(Action::Mark(mark));
 -                        }
 -                        w.run_browse(command);
--                    }
++                    w.view = view;
++                    for (command, state) in w.command_states() {
++                        cx.publish(command, state);
+                     }
 -                    match (command, fired.phase) {
--                        (RawDevelopCommands::Before, FirePhase::Press) => w.before = true,
--                        (RawDevelopCommands::Before, FirePhase::Release) => w.before = false,
+-                        (RawDevelopCommands::Before, FirePhase::Press) => w.held_before = true,
+-                        (RawDevelopCommands::Before, FirePhase::Release) => w.held_before = false,
+-                        (RawDevelopCommands::ShowBefore, FirePhase::Press) => w.before = !w.before,
 -                        (RawDevelopCommands::SamplerTool, FirePhase::Press) => {
 -                            w.end_gesture(&ctx, CancelReason::Removed);
 -                            w.tool = RawTool::Sampler;
@@ -3450,8 +3051,9 @@ index d528e75d36..465f36c674 100644
 -                        (command, FirePhase::Press) if SAVE_COMMANDS.contains(&command) => {
 -                            actions.borrow_mut().push(Action::Save(command));
 +                        match (command, fired.phase) {
-+                            (RawDevelopCommands::Before, FirePhase::Press) => w.before = true,
-+                            (RawDevelopCommands::Before, FirePhase::Release) => w.before = false,
++                            (RawDevelopCommands::Before, FirePhase::Press) => w.held_before = true,
++                            (RawDevelopCommands::Before, FirePhase::Release) => w.held_before = false,
++                            (RawDevelopCommands::ShowBefore, FirePhase::Press) => w.before = !w.before,
 +                            (RawDevelopCommands::Compare, FirePhase::Press) => w.look.toggle_compare(),
 +                            (RawDevelopCommands::SamplerTool, FirePhase::Press) => {
 +                                w.end_gesture(&ctx, CancelReason::Removed);
@@ -3493,7 +3095,18 @@ index d528e75d36..465f36c674 100644
 -                        let kept_status = cx.pending(kept, || source.develop(&kept_request)).clone();
 -                        if let Pending::Ready(done) = &kept_status {
 -                            w.last_done = Some((done.timing, done.backend.clone()));
--                        }
++                    // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
++                    // A develop still running for older settings runs on and shows; the newest settings' job is submitted
++                    // beside it, and the source decides whether it waits (`Coalesce`).
++                    let (visible, zoom) = w.visible();
++                    let key: preview::PreviewKey = (revision, settings_hash_key, format!("{visible:?}"), zoom.to_bits());
++                    let request = RawPreviewRequest::new(revision, developed.clone(), w.demosaic, visible, zoom);
++                    let status = cx.pending(key.clone(), || source.develop(&request)).clone();
++                    let kept_loading = match w.coalesce.kept(&key) {
++                        Some((kept, kept_request)) => {
++                            let kept_status = cx.pending(kept, || source.develop(&kept_request)).clone();
++                            matches!(kept_status, Pending::Loading { .. })
+                         }
 -                        matches!(kept_status, Pending::Loading { .. })
 -                    }
 -                    None => false,
@@ -3511,22 +3124,11 @@ index d528e75d36..465f36c674 100644
 -                                Label::from(words.preview_ms_backend.fill(&[("n", milliseconds.as_str()), ("backend", backend.as_str())]))
 -                            }
 -                            None => Label::from(words.preview_ms.fill(&[("n", milliseconds.as_str())])),
-+                    // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
-+                    // A develop still running for older settings runs on and shows; the newest settings' job is submitted
-+                    // beside it, and the source decides whether it waits (`Coalesce`).
-+                    let (visible, zoom) = w.visible();
-+                    let key: preview::PreviewKey = (revision, settings_hash_key, format!("{visible:?}"), zoom.to_bits());
-+                    let request = RawPreviewRequest::new(revision, developed.clone(), w.demosaic, visible, zoom);
-+                    let status = cx.pending(key.clone(), || source.develop(&request)).clone();
-+                    let kept_loading = match w.coalesce.kept(&key) {
-+                        Some((kept, kept_request)) => {
-+                            let kept_status = cx.pending(kept, || source.develop(&kept_request)).clone();
-+                            matches!(kept_status, Pending::Loading { .. })
-                         }
+-                        }
 -                    })
 -                });
 -
--                let raster: &dyn RasterSource = if w.before { source.before() } else { source.after() };
+-                let raster: &dyn RasterSource = if w.shows_before() { source.before() } else { source.after() };
 -                let state_settings = w.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();
 -                let mode = state_settings.clipping_mode(w.diagnostic);
 -                let mode = (mode != ClippingMode::None).then_some(mode);
@@ -3534,7 +3136,7 @@ index d528e75d36..465f36c674 100644
 -                    None
 -                } else {
 -                    let rev = settings_hash(&[&revision.to_le_bytes(), &settings_hash_key.to_le_bytes()]);
--                    Some(preview::sampler_readouts(&w.samplers, source, w.before, rev, state_settings.lab_readouts, &mut w.sampler_cache))
+-                    Some(preview::sampler_readouts(&w.samplers, source, w.shows_before(), rev, state_settings.lab_readouts, &mut w.sampler_cache))
 -                };
 -                let carried = w.sampler_tool.carried();
 -                let size = [w.size.width, w.size.height];
@@ -3588,7 +3190,7 @@ index d528e75d36..465f36c674 100644
 -                    while let Some((command, _)) = scope_cx.take_command::<ScopeCommand>() {
 -                        if let Some(state) = w.scope.as_mut() {
 -                            ScopePanel::run_command(state, command);
-+                    let raster: &dyn RasterSource = if w.before { source.before() } else { source.after() };
++                    let raster: &dyn RasterSource = if w.shows_before() { source.before() } else { source.after() };
 +                    let state_settings = w.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();
 +                    let mode = state_settings.clipping_mode(w.diagnostic);
 +                    let mode = (mode != ClippingMode::None).then_some(mode);
@@ -3596,7 +3198,7 @@ index d528e75d36..465f36c674 100644
 +                        None
 +                    } else {
 +                        let rev = settings_hash(&[&revision.to_le_bytes(), &settings_hash_key.to_le_bytes()]);
-+                        Some(preview::sampler_readouts(&w.samplers, source, w.before, rev, state_settings.lab_readouts, &mut w.sampler_cache))
++                        Some(preview::sampler_readouts(&w.samplers, source, w.shows_before(), rev, state_settings.lab_readouts, &mut w.sampler_cache))
 +                    };
 +                    let carried = w.sampler_tool.carried();
 +                    let size = [w.size.width, w.size.height];
@@ -3674,12 +3276,20 @@ index d528e75d36..465f36c674 100644
 +                            }
                          }
 -                        body.show(ui, |ui, _| {
--                            let mut bar = FullWindowZoomBar::new(Bind::bound(&mut view)).progress(progress);
--                            if let Some(note) = note.clone() {
--                                bar = bar.note(note);
+-                            Row::new().fill_width().show(ui, |ui, _| {
+-                                let mut bar = FullWindowZoomBar::new(Bind::bound(&mut view)).progress(progress);
+-                                if let Some(note) = note.clone() {
+-                                    bar = bar.note(note);
+-                                }
+-                                bar.show(ui);
+-                                ToggleButton::command(RawDevelopCommands::ShowBefore).size(ControlSize::Sm).show(ui);
+-                            });
+-                            if show_strip && browse.borrow().filter_bar {
+-                                let mut held = browse.borrow_mut();
+-                                grid::filter_row(ui, &words, &items, &mut held.filter);
 +                        // The histogram, the Edit column and the tools, at the end edge.
 +                        let settings = w.settings.clone();
-+                        let (before, at) = (w.before, w.hover);
++                        let (before, at) = (w.shows_before(), w.hover);
 +                        let region = w.scope.as_ref().is_some_and(|state| state.settings.selected_region);
 +                        source.scope(before, region, at, &mut |frame| {
 +                            let edits = camera::histogram(ui, &parts, &mut w.look, w.scope.as_mut(), frame.as_ref(), &settings);
@@ -3691,13 +3301,6 @@ index d528e75d36..465f36c674 100644
 +                            queued.extend(out.edit.into_iter().map(|event| Action::Edit(Box::new(event))));
 +                            if out.auto {
 +                                queued.push(Action::Auto);
-                             }
--                            bar.show(ui);
--                            if show_strip && browse.borrow().filter_bar {
--                                let mut held = browse.borrow_mut();
--                                grid::filter_row(ui, &words, &items, &mut held.filter);
-+                            if let Some(next) = out.demosaic {
-+                                queued.push(Action::Demosaic(next));
                              }
 -                            if let Some(readouts) = &readouts {
 -                                Row::new().show(ui, |ui, _| {
@@ -3719,7 +3322,9 @@ index d528e75d36..465f36c674 100644
 -                                        Text::new(text).role(TypeRole::Caption).show(ui);
 -                                    }
 -                                });
--                            }
++                            if let Some(next) = out.demosaic {
++                                queued.push(Action::Demosaic(next));
+                             }
 -                            let samplers = &w.samplers;
 -                            let clipping_label = words.clipping.clone();
 -                            let samplers_label = words.samplers.clone();
@@ -3939,7 +3544,7 @@ index d528e75d36..465f36c674 100644
 -                // The floating scope is a child dialog of the workspace; it shows the same state the strip does.
 -                if w.floating {
 -                    let settings = w.settings.clone();
--                    let (before, at, has_selection) = (w.before, w.hover, source.has_selection());
+-                    let (before, at, has_selection) = (w.shows_before(), w.hover, source.has_selection());
 -                    let mut floating = w.floating;
 -                    if let Some(state) = w.scope.as_mut() {
 -                        let region = state.settings.selected_region;
@@ -3956,7 +3561,7 @@ index d528e75d36..465f36c674 100644
 +                    // The floating scope is a child dialog of the workspace; it shows the same state the strip does.
 +                    if w.floating {
 +                        let settings = w.settings.clone();
-+                        let (before, at, has_selection) = (w.before, w.hover, source.has_selection());
++                        let (before, at, has_selection) = (w.shows_before(), w.hover, source.has_selection());
 +                        let mut floating = w.floating;
 +                        if let Some(state) = w.scope.as_mut() {
 +                            let region = state.settings.selected_region;
@@ -4036,7 +3641,7 @@ index d528e75d36..465f36c674 100644
  
          let output = shown.output;
          let mut events = std::mem::take(&mut self.queued);
-@@ -1595,6 +1611,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1626,6 +1627,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                  Action::Save(command) => self.run_save(&ctx, command),
                  Action::Saved(options) => self.start_save(&ctx, options, true),
                  Action::StopSaving => events.push(RawDevelopEvent::StopSaving),
@@ -4045,7 +3650,7 @@ index d528e75d36..465f36c674 100644
                  Action::Mark(mark) => {
                      let targets = self.targets();
                      self.mark(mark, &targets);
-@@ -1609,11 +1627,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1640,11 +1643,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
          self.announce_selection(&ctx, &words);
  
          let footer = output.picked.and_then(|index| kinds.get(index)).copied();
@@ -4057,16 +3662,16 @@ index d528e75d36..465f36c674 100644
          let finish = match footer {
              Some(Footer::Finish(finish)) => finish,
              _ => self.target.accept(),
-@@ -1632,6 +1645,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
-         let mut fields = serde_fields(&self.settings)?;
-         if let serde_json::Value::Object(map) = &mut fields {
-             map.insert("before".to_owned(), serde_json::Value::Bool(self.before));
+@@ -1666,6 +1664,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+             // `showBefore` is the Show Before toggle alone.
+             map.insert("before".to_owned(), serde_json::Value::Bool(self.shows_before()));
+             map.insert("showBefore".to_owned(), serde_json::Value::Bool(self.before));
 +            map.insert("sections".to_owned(), serde_json::Value::from(self.look.open_names()));
 +            map.insert("compare".to_owned(), serde_json::Value::Bool(self.look.compare != camera::Compare::Off));
              map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
              let view = if self.view.is_fit() { serde_json::Value::from("fit") } else { serde_json::Value::from(self.view.zoom_percent()) };
              map.insert("view".to_owned(), view);
-@@ -1729,6 +1744,17 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
+@@ -1763,6 +1763,17 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                  self.before = flag(field, &value)?;
                  Ok(())
              }
@@ -4207,29 +3812,29 @@ index 0000000000..7214dc51bf
 +  }
 +}
 diff --git a/crates/layers/src/ui/filter/kind_button.rs b/crates/layers/src/ui/filter/kind_button.rs
-index 69465528a0..8bceacbd5e 100644
+index ef81716543..ba39cb4500 100644
 --- a/crates/layers/src/ui/filter/kind_button.rs
 +++ b/crates/layers/src/ui/filter/kind_button.rs
-@@ -12,6 +12,8 @@ use egui::{Rect, Vec2};
- 
- /// The filter's existing touching slot pitch, independent of generic button metrics.
- const SLOT_SIZE: Vec2 = Vec2::new(24.0, 23.0);
+@@ -14,6 +14,8 @@ use egui::{Rect, Vec2};
+ /// The filter's touching slot pitch, independent of generic button metrics: the 24 x 24 point minimum pointer target,
+ /// since touching slots have no spacing around them.
+ pub(super) const SLOT_SIZE: Vec2 = Vec2::splat(24.0);
 +/// The least side a filter's glyph is drawn at.
 +const GLYPH: f32 = 15.0;
  
  #[derive(Clone, Debug, PartialEq, ComponentStyle)]
  pub(crate) struct KindButtonStyle {
-@@ -105,7 +107,7 @@ impl Component for KindButton<'_> {
+@@ -110,7 +112,7 @@ impl Component for KindButton<'_> {
          if let Some(state) = plate_state(cx.state(), &cx.style.plate_visible, &cx.style.press_preview) {
              ui.draw().surface_look(cx.rect, &cx.style.plate, &state);
          }
--        let rect = Rect::from_center_size(cx.rect.center(), Vec2::splat(cx.style.icon.side.min(cx.rect.width()).min(cx.rect.height())));
-+        let rect = Rect::from_center_size(cx.rect.center(), Vec2::splat(cx.style.icon.side.max(GLYPH).min(cx.rect.width()).min(cx.rect.height())));
+-        let side = Vec2::splat(cx.style.icon.side.min(cx.rect.width()).min(cx.rect.height()));
++        let side = Vec2::splat(cx.style.icon.side.max(GLYPH).min(cx.rect.width()).min(cx.rect.height()));
+         // The slot is an odd number of points high: start the glyph on a whole pixel, or it paints a pixel short.
+         let rect = Rect::from_min_size((cx.rect.center() - side / 2.0).round_to_pixels(cx.response.ctx.pixels_per_point()), side);
          ui.draw().icon(rect, &IconSpec::from(self.icon.clone()).color(cx.resolve(&cx.style.icon.color)));
-     }
- 
 diff --git a/crates/layers/src/ui/filter/mod.rs b/crates/layers/src/ui/filter/mod.rs
-index aae55c5c79..5ca3f071b3 100644
+index 14599e6ebe..3f11f88edf 100644
 --- a/crates/layers/src/ui/filter/mod.rs
 +++ b/crates/layers/src/ui/filter/mod.rs
 @@ -6,6 +6,7 @@
@@ -4239,8 +3844,8 @@ index aae55c5c79..5ca3f071b3 100644
 +pub(crate) use kind_button::KindButton;
  #[cfg(feature = "suite")]
  pub(crate) mod stories;
- 
-@@ -19,12 +20,12 @@ use craft_ui::layout_components::Row;
+ mod switch;
+@@ -21,12 +22,12 @@ use craft_ui::layout_components::{Grid, Row};
  use craft_ui::list::{ListWords, label_color_label};
  use craft_ui::pickers::Select;
  use craft_ui::popover::Popover;
@@ -4255,305 +3860,21 @@ index aae55c5c79..5ca3f071b3 100644
  
  use super::panel::LayerSelect;
  use super::tree::{LayerInfo, LayerKind, LayerPart, LayerTree};
-@@ -890,9 +891,16 @@ impl<'a> LayerFilterBar<'a> {
-                 next.by = FilterBy::Name.among(&offered);
-             }
-             if offered.len() > 1 {
--                let types: Vec<Entry<FilterBy>> = offered.iter().copied().map(|by| Entry::new(by, type_label(by, &words).clone())).collect();
-+                // The closed select starts with a magnifier, which its text leaves room for.
-+                let closed = |by: FilterBy| format!("{MAGNIFIER_ROOM}{}", type_label(by, &words).as_str());
-+                let types: Vec<Entry<FilterBy>> =
-+                    offered.iter().copied().map(|by| Entry::new(by, type_label(by, &words).clone()).closed_label(closed(by))).collect();
-                 // The type select fits its widest type, so the controls after it keep their room.
-                 let picked = Select::new(words.filter_type.clone(), Bind::given(next.by), &types).sizing(Sizing::Content).show(ui);
-+                let field = picked.response.rect;
-+                let glass = Rect::from_center_size(pos2(field.left() + 13.0, field.center().y), vec2(12.0, 12.0));
-+                let env = Env::of(ui);
-+                paint_icon(ui.painter(), &env.tokens, env.direction, glass, &IconSpec::svg(IconId::new("search")));
-                 if let Some(by) = picked.value() {
-                     next.by = *by;
-                 }
-@@ -905,7 +913,7 @@ impl<'a> LayerFilterBar<'a> {
+@@ -1023,7 +1024,7 @@ impl<'a> LayerFilterBar<'a> {
                          (FilterKind::Pixel, "image", &words.pixel),
-                         (FilterKind::Adjustment, "adjustment_layer", &words.adjustment),
+                         (FilterKind::Adjustment, "layer_kind_adjustment", &words.adjustment),
                          (FilterKind::Type, "text", &words.type_layers),
--                        (FilterKind::Shape, "square", &words.shape),
+-                        (FilterKind::Shape, "layer_kind_shape", &words.shape),
 +                        (FilterKind::Shape, "rectangle", &words.shape),
-                         (FilterKind::SmartObject, "app_window", &words.smart_object),
+                         (FilterKind::SmartObject, smart_icon, &words.smart_object),
                      ];
-                     toggles(ui, &kinds, FilterKind::name, &mut next.kinds);
-@@ -1012,6 +1020,28 @@ impl<'a> LayerFilterBar<'a> {
-                     cx.memory::<FilterPopup>().open = open;
-                 }
-             }
-+            // The switch at the end turns the whole filter off and back on, as it was.
-+            if shown != FilterBy::Objects {
-+                let kept = cx.memory::<KeptFilter>();
-+                if next != stored {
-+                    kept.off = None;
-+                }
-+                let on = next.active();
-+                if filter_switch(ui, on, kept.off.is_some(), &words.filter) {
-+                    if let Some(filter) = kept.off.take() {
-+                        next = filter;
-+                    } else if on {
-+                        kept.off = Some(next.clone());
-+                        next = LayerFilter {
-+                            by: FilterBy::Kind.among(&offered),
-+                            kinds: Vec::new(),
-+                            smart: Vec::new(),
-+                            name: String::new(),
-+                            ..next.clone()
-+                        };
-+                    }
-+                }
-+            }
-             if next != stored {
-                 let name: std::sync::Arc<str> = std::sync::Arc::from(words.filter_type.as_str());
-                 let event = EditEvent::set(Mixed::Same(stored), next, name, None);
-@@ -1023,6 +1053,35 @@ impl<'a> LayerFilterBar<'a> {
-     }
- }
- 
-+/// The room the closed type select leaves before its text for the magnifier.
-+const MAGNIFIER_ROOM: &str = "\u{2003}\u{2002}";
-+
-+/// The filter the switch turned off, which it turns back on.
-+#[derive(Clone, Default)]
-+struct KeptFilter {
-+    off: Option<LayerFilter>,
-+}
-+
-+/// The upright switch at the end of the filter bar: its knob is up, and it is lit while a filter hides layers; the knob
-+/// is down while the filter is turned off. Returns whether it was pressed.
-+fn filter_switch(ui: &mut Ui, on: bool, off: bool, name: &Label) -> bool {
-+    let (rect, response) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::click());
-+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CheckBox, true, on, name.as_str()));
-+    let colors = Env::of(ui);
-+    let colors = &colors.tokens.tokens().color;
-+    let solid = |color: craft_theme::Rgba| Color32::from(craft_theme::Srgba::from(color));
-+    let edge = solid(if response.hovered() { colors.text.normal } else { colors.text.muted });
-+    let body = Rect::from_center_size(rect.center(), vec2(9.0, 17.0));
-+    let painter = ui.painter();
-+    if on {
-+        painter.rect_filled(body, 4.5, solid(LabelColor::Red.fill()));
-+    }
-+    painter.rect_stroke(body, 4.5, Stroke::new(1.0, edge), StrokeKind::Inside);
-+    let knob = pos2(body.center().x, if off { body.bottom() - 4.5 } else { body.top() + 4.5 });
-+    painter.circle_filled(knob, 3.5, solid(colors.text.normal));
-+    response.clicked()
-+}
-+
- fn type_label(by: FilterBy, words: &LayerFilterWords) -> &Label {
-     match by {
-         FilterBy::Kind => &words.kind,
-diff --git a/crates/layers/src/ui/panel/body.rs b/crates/layers/src/ui/panel/body.rs
-index 24db92e98b..6673a4dafd 100644
---- a/crates/layers/src/ui/panel/body.rs
-+++ b/crates/layers/src/ui/panel/body.rs
-@@ -23,7 +23,7 @@ use egui::Ui;
- 
- use super::Session;
- use super::context::PanelContext;
--use super::drag::{LayersDrag, accepts_drop, accepts_part_drop, clip_cursor, host_drop_place, layer_drop};
-+use super::drag::{LayersDrag, accepts_drop, accepts_part_drop, clip_cursor, host_drop_place, layer_drop, takes_layers};
- use super::events::{LayerDrop, LayerMove, LayersEvent};
- use super::row::{EYE, LOCK, NAME, build_row};
- use crate::ui::tree::{LayerRowKey, LayerTree};
-@@ -67,9 +67,10 @@ pub(super) fn show_body<T: LayerTree>(
-     }
-     columns.push(ColumnSpec::new(NAME, Label::Empty, ColumnWidth::fill(1.0)));
-     let parent_of = |id: &T::Id| tree.parent(id);
-+    let is_group = |id: &T::Id| takes_layers(tree.info(id).kind);
-     let ctx = ui.ctx().clone();
-     let list_id = cx.list;
--    let host_place = |at: &DropAt<LayerRowKey<T::Id>>| host_drop_place(order, &parent_of, at);
-+    let host_place = |at: &DropAt<LayerRowKey<T::Id>>| host_drop_place(order, &parent_of, &is_group, at);
- 
-     let mut list = List::new(cx.words.list.clone())
-         .id(cx.list)
-@@ -138,15 +139,17 @@ pub(super) fn show_body<T: LayerTree>(
- 
-     let mut events: Vec<LayersEvent<T::Id>> = reveal.opens.iter().cloned().map(LayersEvent::Open).collect();
-     let drop_preview = match &out.pending_drop {
--        Some(PendingDrop::Reorder(mv)) if cx.options.preview_on_canvas_when_reordering => match layer_drop(mv, order, &parent_of, filtered) {
--            Some(LayerDrop::Layers(layers)) => Some(layers),
--            _ => None,
--        },
-+        Some(PendingDrop::Reorder(mv)) if cx.options.preview_on_canvas_when_reordering => {
-+            match layer_drop(mv, order, &parent_of, &is_group, filtered) {
-+                Some(LayerDrop::Layers(layers)) => Some(layers),
-+                _ => None,
-+            }
-+        }
-         _ => None,
-     };
-     let selection_changed = out.events.iter().any(|event| matches!(event, CollectionEvent::Selection { .. }));
-     let list_events = out.events;
--    map_events(cx, order, &parent_of, filtered, lock_name, session, list_events, &mut events);
-+    map_events(cx, order, &parent_of, &is_group, filtered, lock_name, session, list_events, &mut events);
-     if selection_changed {
-         let mut layers: Vec<T::Id> = Vec::new();
-         for key in &selection.items {
-diff --git a/crates/layers/src/ui/panel/body/map.rs b/crates/layers/src/ui/panel/body/map.rs
-index 0bda2f56b1..9d819673e8 100644
---- a/crates/layers/src/ui/panel/body/map.rs
-+++ b/crates/layers/src/ui/panel/body/map.rs
-@@ -23,6 +23,7 @@ pub(super) fn map_events<T: LayerTree>(
-     cx: &PanelContext<'_, T>,
-     order: &[LayerRowKey<T::Id>],
-     parent_of: &dyn Fn(&T::Id) -> Option<T::Id>,
-+    is_group: &dyn Fn(&T::Id) -> bool,
-     filtered: bool,
-     lock_name: &Label,
-     session: &mut Session<T::Id>,
-@@ -124,12 +125,12 @@ pub(super) fn map_events<T: LayerTree>(
-             CollectionEvent::EmptyContextMenu { .. } => {
-                 session.menu = Some(OpenMenu::Row(MenuTarget::new(None)));
-             }
--            CollectionEvent::Reorder(edit) => events.extend(drop_event(edit, order, parent_of, filtered)),
-+            CollectionEvent::Reorder(edit) => events.extend(drop_event(edit, order, parent_of, is_group, filtered)),
-             CollectionEvent::Dropped { at, op, payload, .. } => match payload.get::<LayersDrag<T::Id>>() {
-                 Some(drag) => events.extend(part_drop_event(cx.list, drag, &at, op, Arc::from(cx.words.list.as_str()))),
-                 // Only the host's payload type is taken besides the panel's own drag.
-                 None => {
--                    if let Some((target, position)) = host_drop_place(order, parent_of, &at) {
-+                    if let Some((target, position)) = host_drop_place(order, parent_of, is_group, &at) {
-                         events.push(LayersEvent::host_drop(payload, target, position, op == DropOperation::Copy));
-                     }
-                 }
-diff --git a/crates/layers/src/ui/panel/body/rows.rs b/crates/layers/src/ui/panel/body/rows.rs
-index ebd04d88f8..48d0d0d52c 100644
---- a/crates/layers/src/ui/panel/body/rows.rs
-+++ b/crates/layers/src/ui/panel/body/rows.rs
-@@ -116,7 +116,10 @@ impl<T: LayerTree> DisplayOrder<LayerRowKey<T::Id>> for LayerRows<'_, T> {
- 
-     fn allows_center_drop(&self, at: usize) -> bool {
-         let row = &self.model.rows[at];
-+        // An empty group has nothing to open, and still takes what is dropped onto it.
-+        let group = |id: &T::Id| super::super::drag::takes_layers(self.tree.info(id).kind);
-         row.has_children
-+            || matches!(&row.key, LayerRowKey::Layer(id) if group(id))
-             || matches!(&row.key, LayerRowKey::Layer(id) if self.tree.info(id).kind == LayerKind::Layer && self.tree.parent(id).is_some())
-     }
- 
-diff --git a/crates/layers/src/ui/panel/drag.rs b/crates/layers/src/ui/panel/drag.rs
-index 57f6ac66bf..08e5e3baae 100644
---- a/crates/layers/src/ui/panel/drag.rs
-+++ b/crates/layers/src/ui/panel/drag.rs
-@@ -74,6 +74,11 @@ fn landing<'o, K: PartialEq>(order: &'o [LayerRowKey<K>], mv: &ReorderMove<Layer
-     (remaining, to)
- }
- 
-+/// Whether a layer of `kind` holds other layers.
-+pub(super) fn takes_layers(kind: LayerKind) -> bool {
-+    matches!(kind, LayerKind::Group | LayerKind::Artboard)
-+}
-+
- /// The layer and the place a move of layers means on the displayed rows: the one encoding every layer drop reports,
- /// as a target and a position. A place is reported one way: into a group at its first slot, else before the next
- /// sibling, else after the last sibling. `None` for a place no layer names.
-@@ -81,10 +86,19 @@ pub(super) fn host_place<K: Clone + PartialEq>(
-     mv: &ReorderMove<LayerRowKey<K>>,
-     order: &[LayerRowKey<K>],
-     parent_of: &dyn Fn(&K) -> Option<K>,
-+    is_group: &dyn Fn(&K) -> bool,
-     relaxed: bool,
- ) -> Option<(K, LayerPosition)> {
-     let (remaining, to) = landing(order, mv);
-     let parent = mv.parent.as_ref().map(|key| key.layer().clone());
-+    // Into a group whose effects are open: the group's own rows stand between its row and its layers.
-+    if let Some(group) = parent.as_ref()
-+        && let Some(at) = to.checked_sub(1)
-+        && matches!(remaining.get(at), Some(LayerRowKey::Layer(id)) if id == group)
-+        && is_group(group)
-+    {
-+        return Some((group.clone(), LayerPosition::Into));
-+    }
-     // A place beside a layer's effects or Smart Filter rows is below that layer. The list lays those rows under the
-     // layer as its children, so the place has the layer as `parent` when it is above or between them.
-     let sub_row_owner = [to.checked_sub(1).and_then(|at| remaining.get(at)), remaining.get(to)]
-@@ -123,11 +137,14 @@ pub(super) fn host_place<K: Clone + PartialEq>(
- pub(super) fn host_drop_place<K: Clone + PartialEq>(
-     order: &[LayerRowKey<K>],
-     parent_of: &dyn Fn(&K) -> Option<K>,
-+    is_group: &dyn Fn(&K) -> bool,
-     at: &DropAt<LayerRowKey<K>>,
- ) -> Option<(K, LayerPosition)> {
-     match at {
-         DropAt::Onto(LayerRowKey::Layer(id)) => Some((id.clone(), LayerPosition::Into)),
--        DropAt::Gap { key: Some(key), insert, .. } => host_place(&ReorderMove::new(key.clone(), Vec::new(), *insert, false), order, parent_of, true),
-+        DropAt::Gap { key: Some(key), insert, .. } => {
-+            host_place(&ReorderMove::new(key.clone(), Vec::new(), *insert, false), order, parent_of, is_group, true)
-+        }
-         _ => None,
-     }
- }
-@@ -139,6 +156,7 @@ pub(super) fn layer_drop<K: Clone + PartialEq>(
-     mv: &ReorderMove<LayerRowKey<K>>,
-     order: &[LayerRowKey<K>],
-     parent_of: &dyn Fn(&K) -> Option<K>,
-+    is_group: &dyn Fn(&K) -> bool,
-     relaxed: bool,
- ) -> Option<LayerDrop<K>> {
-     if mv.keys.is_empty() {
-@@ -146,7 +164,7 @@ pub(super) fn layer_drop<K: Clone + PartialEq>(
-     }
-     if mv.keys.iter().all(LayerRowKey::is_layer) {
-         let layers: Vec<K> = mv.keys.iter().map(|key| key.layer().clone()).collect();
--        let (target, position) = host_place(mv, order, parent_of, relaxed)?;
-+        let (target, position) = host_place(mv, order, parent_of, is_group, relaxed)?;
-         return Some(LayerDrop::Layers(LayerMove::new(layers, target, position, mv.copy)));
-     }
-     let (remaining, to) = landing(order, mv);
-@@ -185,14 +203,25 @@ pub(super) fn accepts_drop<T: LayerTree>(
-     mods: Mods,
- ) -> bool {
-     let moved_before = order[..insert.min(order.len())].iter().filter(|key| drag.keys.contains(key)).count();
--    let mv = ReorderMove::new(drag.grabbed.clone(), drag.keys.clone(), insert.saturating_sub(moved_before), mods.alt);
-+    let mut mv = ReorderMove::new(drag.grabbed.clone(), drag.keys.clone(), insert.saturating_sub(moved_before), mods.alt);
-     let parent_of = |id: &T::Id| tree.parent(id);
--    match layer_drop(&mv, order, &parent_of, true) {
-+    let is_group = |id: &T::Id| takes_layers(tree.info(id).kind);
-+    match layer_drop(&mv, order, &parent_of, &is_group, true) {
-         Some(LayerDrop::Layers(layers)) => {
-             let parent = match layers.position {
-                 LayerPosition::Into => Some(layers.target.clone()),
-                 LayerPosition::Before | LayerPosition::After => tree.parent(&layers.target),
-             };
-+            // The tree is told the place among the layers that share the parent. The display order also counts the rows of
-+            // open groups, effects and Smart Filters, so its position says nothing about where the layer lands.
-+            let siblings: Vec<T::Id> =
-+                tree.children(parent.as_ref()).into_iter().filter(|id| !drag.keys.contains(&LayerRowKey::Layer(id.clone()))).collect();
-+            let beside = siblings.iter().position(|id| *id == layers.target);
-+            mv.to = match layers.position {
-+                LayerPosition::Into => 0,
-+                LayerPosition::Before => beside.unwrap_or(0),
-+                LayerPosition::After => beside.map_or(siblings.len(), |at| at + 1),
-+            };
-             tree.accepts_drop(&mv.in_group(parent.map(LayerRowKey::Layer)), mods)
-         }
-         // Smart Filters go only onto a smart object; Photoshop takes no others.
-@@ -268,11 +297,12 @@ pub(super) fn drop_event<K: Clone + PartialEq>(
-     edit: EditEvent<ReorderMove<LayerRowKey<K>>>,
-     order: &[LayerRowKey<K>],
-     parent_of: &dyn Fn(&K) -> Option<K>,
-+    is_group: &dyn Fn(&K) -> bool,
-     relaxed: bool,
- ) -> Option<LayersEvent<K>> {
-     match edit {
-         EditEvent::Set { after, label, .. } => {
--            let drop = layer_drop(&after, order, parent_of, relaxed)?;
-+            let drop = layer_drop(&after, order, parent_of, is_group, relaxed)?;
-             Some(LayersEvent::Drop(EditEvent::set(Mixed::Mixed, drop, label, None)))
-         }
-         _ => None,
+                     toggles(ui, &kinds, FilterKind::name, &mut next.kinds, live);
 diff --git a/crates/layers/src/ui/panel/row.rs b/crates/layers/src/ui/panel/row.rs
-index da793813f3..c60492dc55 100644
+index 68d5396fd7..50496c3b84 100644
 --- a/crates/layers/src/ui/panel/row.rs
 +++ b/crates/layers/src/ui/panel/row.rs
-@@ -7,8 +7,7 @@ use craft_theme::{LabelColor, Rgba, Srgba};
- use craft_ui::contract::Props as _;
+@@ -9,8 +9,7 @@ use craft_ui::contract::Props as _;
+ use craft_ui::controls::disclosure::DisclosureGlyph;
  use craft_ui::display::Icon;
  use craft_ui::list::{
 -    ListRow, RowDragSpot, RowInk, ThumbAspect, ThumbSize, ThumbTarget, ThumbTargetLook, ToggleCell, ToggleFace, ToggleState, TrailingFace,
@@ -4562,8 +3883,8 @@ index da793813f3..c60492dc55 100644
  };
  use craft_ui::primitives::textures::{Priority, ThumbPaint as PicturePaint, ThumbRequest};
  use craft_ui::primitives::{Checker, ContentPainterCx, IconSpec, StrokeWidth};
-@@ -53,13 +52,18 @@ const FILM_RAIL_SHARE: f32 = 0.28;
- const FILM_HOLE_SHARE: f32 = 0.5;
+@@ -59,13 +58,18 @@ const FILM_HOLE_SHARE: f32 = 0.5;
+ const WARNING_MARK_SHARE: f32 = 0.14;
  /// The kind glyph's share of the tile's shorter side.
  const KIND_GLYPH_SHARE: f32 = 0.64;
 -/// A type layer's tile is ink on paper, the same in every theme, as the checkerboard is.
@@ -4585,9 +3906,9 @@ index da793813f3..c60492dc55 100644
  
  /// How a layer's picture paints: over the layer thumbnail grid.
  fn layer_picture() -> PicturePaint {
-@@ -204,16 +208,16 @@ fn paint_picture<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
- /// or for a type layer its glyph in ink on paper.
- fn paint_kind_tile(painter: &ContentPainterCx<'_>, rect: Rect, kind: LayerKind, glyph: Option<IconId>) {
+@@ -231,16 +235,16 @@ fn paint_picture<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
+ /// `ink` is the row's icon ink, which a group's glyph takes so it reads on a selected row's fill.
+ fn paint_kind_tile(painter: &ContentPainterCx<'_>, rect: Rect, kind: LayerKind, glyph: Option<IconId>, ink: StyleColor) {
      let rect = rect.round_to_pixels(painter.pixels_per_point());
 -    let side = rect.width().min(rect.height()) * KIND_GLYPH_SHARE;
 -    let at = Rect::from_center_size(rect.center(), vec2(side, side));
@@ -4606,16 +3927,17 @@ index da793813f3..c60492dc55 100644
 +    let side = rect.width().min(rect.height()) * KIND_GLYPH_SHARE;
 +    let at = Rect::from_center_size(rect.center(), vec2(side, side));
 +    let icon = glyph.map(IconSpec::svg);
-     painter.surface(rect, SurfaceKind::Sunken, Corners::None);
-     if let Some(icon) = icon {
-         painter.icon(at, &icon.ink(SurfaceKind::Sunken.ink()));
-@@ -238,9 +242,12 @@ fn paint_thumb_badge(painter: &ContentPainterCx<'_>, rect: Rect, mark: ThumbBadg
-     match mark {
+     if kind == LayerKind::Group {
+         if let Some(icon) = icon {
+             painter.icon(at, &icon.color(ink));
+@@ -272,10 +276,12 @@ fn paint_thumb_badge(painter: &ContentPainterCx<'_>, rect: Rect, mark: ThumbBadg
          ThumbBadge::Video => paint_film_strip(painter, area, ink),
+         ThumbBadge::MissingFont => paint_warning_triangle(painter, area),
          ThumbBadge::SmartObject => {
 -            let side = painter.style_cx().tokens.size.icon.glyph_sm.min(badge);
 -            let glyph = Rect::from_center_size(area.center(), vec2(side, side));
--            painter.icon(glyph, &IconSpec::svg(IconId::new("app_window")).ink(SurfaceKind::Well.ink()));
+-            let icon = super::super::filter::smart_object_icon(painter.mode());
+-            painter.icon(glyph, &IconSpec::svg(IconId::new(icon)).ink(SurfaceKind::Well.ink()));
 +            // A sheet with a folded corner, lying over a smaller one: our own drawing, on whole points.
 +            let unit = badge / 14.0;
 +            let at = |x: f32, y: f32| area.left_top() + vec2(x, y) * unit;
@@ -4625,7 +3947,7 @@ index da793813f3..c60492dc55 100644
          }
          ThumbBadge::Shape => {
              let path = area.shrink(badge * CROSS_INSET_SHARE * 2.0);
-@@ -410,8 +417,11 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+@@ -553,8 +559,11 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
          row = row.heading();
      }
  
@@ -4639,16 +3961,18 @@ index da793813f3..c60492dc55 100644
      // A guide or a spine shows its glyph where a thumbnail would be, like a row that asks for no thumbnail.
      let glyph_only = !info.thumbnail || matches!(info.kind, LayerKind::Guide | LayerKind::Spine);
      let fit = if tiled { cx.tree.thumb_aspect(&LayerThumb::pixels(id.clone(), contents)) } else { None };
-@@ -420,7 +430,7 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
-         let host = cx.thumbs;
-         let (layer, kind, badge) = (id.clone(), info.kind, info.thumb_badge);
-         let frame = kind == LayerKind::Frame;
--        row = row.thumb(size, move |painter, rect| {
-+        row = row.thumb_bare(shows_sign(kind)).thumb(size, move |painter, rect| {
-             let painted = paint_picture(host, &LayerThumb::pixels(layer, contents), painter, rect, &layer_picture());
-             if frame {
-                 paint_frame_cell(painter, rect, painted);
-@@ -466,9 +476,9 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+@@ -586,8 +595,8 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+                 paint_stack_badge(painter, rect, open);
+             }
+             // A group's folder glyph stands on the row with no frame round its tile; a group's picture has the row's
+-            // frame on the slot edge like every other picture. A group's mask thumbnails keep theirs either way.
+-            painted || kind != LayerKind::Group
++            // frame on the slot edge like every other picture. A kind's sign has none either. A group's mask thumbnails keep theirs either way.
++            painted || !(kind == LayerKind::Group || shows_sign(kind))
+         });
+         let first_name = if frame { &words.frame_thumb } else { &words.content_thumb };
+         row = row.thumb_name(ThumbTarget::First, first_name.clone(), None).thumb_button(ThumbTarget::First, stack);
+@@ -645,9 +654,9 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
          if active && !bar {
              match cx.selection.target {
                  LayerPart::FilterMask => {}
@@ -4661,48 +3985,54 @@ index da793813f3..c60492dc55 100644
                  part => row = row.thumb_target(info.thumb(part).unwrap_or(ThumbTarget::First)),
              }
          }
-@@ -481,9 +491,8 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+@@ -660,9 +669,8 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
          }
      }
  
 -    // The first trailing item is the outermost: the lock closes the row, the effects disclosure sits inside it, and the
 -    // blend label is the first to drop out when the panel is narrow.
--    row = lock_indicator(row, words, &info);
+-    row = lock_indicator(cx, row, &info);
 +    // The first trailing item is the outermost: the chevron of the effects closes the row, then the marks of filters and
 +    // effects, the lock and the link. The blend mode shows in the block above the list only.
-     if info.has_effects || info.has_smart_filters {
-         let open = cx.tree.effects_open(id);
+     if has_effects_disclosure(&info, cx.effects_parts) {
+         let open = cx.tree.sub_rows_open(id, SubRowGroup::Effects);
          let pattern = if open { &words.collapse_effects } else { &words.expand_effects };
-@@ -501,12 +510,10 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
+@@ -680,16 +688,10 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
              row = row.part_drag(RowDragSpot::Trailing(badge), LayersDrag::new(cx.list, cx.document, vec![LayerRowKey::Effects(id.clone(), None)]));
          }
      }
-+    row = lock_indicator(row, words, &info);
++    row = lock_indicator(cx, row, &info);
      if info.linked {
          row = row.trailing_icon(IconSpec::svg(IconId::new("link_layers")), words.linked.clone());
      }
 -    if let Some(label) = info.blend_label.clone() {
 -        row = row.optional(label);
 -    }
+-    // Added after the label, so it sits just before it, and it stays when the label drops out.
+-    if let Some(blend) = info.blend_icon.clone() {
+-        row = row.trailing_icon(IconSpec::svg(blend.icon), blend.name);
+-    }
      if let Some(warning) = info.warning.clone() {
          row = row.trailing_icon(IconSpec::svg(IconId::new("warning")), warning);
      }
 diff --git a/crates/layers/src/ui/rows/mod.rs b/crates/layers/src/ui/rows/mod.rs
-index bca08196ab..c82228b8bd 100644
+index 55a1702e8b..a8f55212c7 100644
 --- a/crates/layers/src/ui/rows/mod.rs
 +++ b/crates/layers/src/ui/rows/mod.rs
-@@ -5,16 +5,16 @@ pub(crate) mod stories;
+@@ -5,17 +5,16 @@ pub(crate) mod stories;
  
- use craft_behavior::{EditEvent, EditEvents, IconId};
+ use craft_behavior::{ColumnWidth, EditEvent, EditEvents, IconId};
  use craft_theme::ControlSize;
 -use craft_ui::buttons::ToggleButton;
--use craft_ui::contract::{Bind, Entry, Gap, NoValue, Outcome, Props as _, RowAlign, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec};
+-use craft_ui::contract::{Bind, Entry, Gap, NoValue, Outcome, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec};
 +use craft_ui::contract::{Bind, Entry, NoValue, Outcome, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec};
  use craft_ui::form::Field;
--use craft_ui::layout_components::{Row, Stack};
-+use craft_ui::layout_components::Stack;
- use craft_ui::pickers::Select;
+-use craft_ui::layout::ColumnGroup;
+-use craft_ui::layout_components::{Grid, Row};
+-use craft_ui::pickers::{Select, SelectLook};
 -use craft_ui::runtime::env::{Env, Label, UnitKind};
++use craft_ui::layout_components::Stack;
++use craft_ui::pickers::Select;
 +use craft_ui::runtime::env::{Env, Label, UnitKind, with_env};
  use craft_ui::runtime::focus::{self, FocusTarget};
 -use craft_ui::text::NumberField;
@@ -4714,8 +4044,8 @@ index bca08196ab..c82228b8bd 100644
  use super::tree::{LayerProperties, LockKind};
  
  /// An edit of the active layer's properties, which the app applies to every selected layer (the
-@@ -105,6 +105,23 @@ pub struct BlendRows<'a> {
-     background_percent_hover_only: bool,
+@@ -127,6 +126,23 @@ pub struct BlendRows<'a> {
+     fill_enabled: bool,
  }
  
 +/// The width the block takes in a panel with room for it: the select, a gap and Opacity with its field.
@@ -4738,30 +4068,19 @@ index bca08196ab..c82228b8bd 100644
  /// What [`BlendRows::show`] returns.
  #[derive(Debug)]
  #[non_exhaustive]
-@@ -152,68 +169,88 @@ impl<'a> BlendRows<'a> {
+@@ -194,82 +210,99 @@ impl<'a> BlendRows<'a> {
  
          let mut events = Vec::new();
          let (mut opacity, mut fill) = (None, None);
+-        // Keep the percentages in one column when there is room. A narrow dock stacks the cells
+-        // at their measured minimum widths, so neither label nor editor is pushed past its edge. The
+-        // blend select is fitted, with no field-length floor, so the first column's least is the
+-        // lock strip and the grid stacks only where that and the percentage column do not fit.
+-        const COLUMNS: &[ColumnWidth] = &[ColumnWidth::fill(1.0), ColumnWidth::Content];
+-        let block = Grid::new(COLUMNS).fill_width().gap(Gap::Item).enabled(enabled).show(ui, |ui, _| {
 +        // The reference application's block: the blend select, Opacity right after it, and under them the locks and Fill,
 +        // its field under Opacity's. The two rows are packed at the start and keep their width in a wider panel.
-         let block = Stack::new().fill_width().show(ui, |ui, _| {
--            // Opacity ends the blend row and Fill ends the lock row, as in Photoshop, so the two fields share one
--            // column; the blend select takes the room before Opacity. A section gap keeps each caption with its field
--            // rather than with the group before it.
--            Row::new().fill_width().gap(Gap::Section).show(ui, |ui, _| {
--                let blend_name = words.blend_mode.clone();
--                let picked = Select::new(blend_name.clone(), Bind::given(props.blend_key.clone()), blend_modes)
--                    .preview()
--                    .sizing(Sizing::FillWidth)
--                    .enabled(editable)
--                    .tooltip(TooltipSpec::new(blend_name).disabled_text(unavailable.clone()))
--                    .show(ui);
--                events.extend(picked.events.into_iter().map(LayerPropertyEdit::Blend));
--                let caption = words.opacity.clone();
--                let field = percent_field(ui, &caption, props.opacity, editable, percent_tooltip(&caption));
--                events.extend(field.edits.into_iter().map(LayerPropertyEdit::Opacity));
--                opacity = Some((field.id, field.left_by_tab));
--            });
++        let block = Stack::new().fill_width().enabled(enabled).show(ui, |ui, _| {
 +            let width = ui.available_width();
 +            let width = if width.is_finite() { width } else { BLOCK_WIDTH };
 +            let height = if locks { 2.0 * ROW_HEIGHT + ROW_GAP } else { ROW_HEIGHT };
@@ -4772,13 +4091,13 @@ index bca08196ab..c82228b8bd 100644
 +            };
 +            let end = width.min(BLOCK_WIDTH);
 +            // A caption and its field end the block: what the pair measured last time says where it starts.
-+            let pair = |ui: &mut Ui, at: f32, name: &'static str, caption: &Label, value: f64| {
++            let pair = |ui: &mut Ui, at: f32, name: &'static str, caption: &Label, value: f64, editable: bool, tooltip: TooltipSpec| {
 +                let id = ui.id().with(("percent-width", name));
 +                let known = ui.data(|data| data.get_temp::<f32>(id));
 +                let from = (end - known.unwrap_or(PAIR_WIDTH)).max(0.0);
 +                let place = UiBuilder::new().id_salt(name).max_rect(row(at, from, width.max(end))).layout(Layout::left_to_right(Align::Center));
 +                let mut place = ui.new_child(place);
-+                let field = percent_field(&mut place, caption, value, editable, percent_tooltip(caption));
++                let field = percent_field(&mut place, caption, value, editable, tooltip);
 +                let measured = field.width;
 +                if measured > 0.0 && known.is_none_or(|known| (known - measured).abs() > 0.5) {
 +                    ui.data_mut(|data| data.insert_temp(id, measured));
@@ -4786,61 +4105,73 @@ index bca08196ab..c82228b8bd 100644
 +                }
 +                (field, from)
 +            };
-+            let (field, from) = pair(ui, 0.0, "opacity", &words.opacity, props.opacity);
-+            let blend_name = words.blend_mode.clone();
-+            let picked = Select::new(blend_name.clone(), Bind::given(props.blend_key.clone()), blend_modes)
-+                .preview()
-+                .enabled(editable)
-+                .tooltip(TooltipSpec::new(blend_name).disabled_text(unavailable.clone()))
++            let (field, from) = pair(ui, 0.0, "opacity", &words.opacity, props.opacity, editable, percent_tooltip(&words.opacity));
+             let blend_name = words.blend_mode.clone();
+             let picked = Select::new(blend_name.clone(), Bind::given(props.blend_key.clone()), blend_modes)
+                 .preview()
+-                .look(SelectLook::Fitted)
+-                .sizing(Sizing::FillWidth)
+                 .enabled(editable)
+                 .tooltip(TooltipSpec::new(blend_name).disabled_text(unavailable.clone()))
+-                .show(ui);
 +                .id_salt("blend-mode")
 +                .show_at(ui, row(0.0, 0.0, (from - PAIR_GAP).clamp(1.0, BLEND_WIDTH)));
-+            events.extend(picked.events.into_iter().map(LayerPropertyEdit::Blend));
-+            events.extend(field.edits.into_iter().map(LayerPropertyEdit::Opacity));
-+            opacity = Some((field.id, field.left_by_tab));
+             events.extend(picked.events.into_iter().map(LayerPropertyEdit::Blend));
+-            let caption = words.opacity.clone();
+-            let field = percent_field(ui, &caption, props.opacity, editable, percent_tooltip(&caption));
+             events.extend(field.edits.into_iter().map(LayerPropertyEdit::Opacity));
+             opacity = Some((field.id, field.left_by_tab));
              if !locks {
                  return;
              }
--            Row::new().fill_width().align(RowAlign::SpaceBetween).gap(Gap::Section).show(ui, |ui, _| {
--                // The lock buttons' side label: it names the group, and each button keeps its own name.
--                Field::new(words.lock.clone()).sizing(Sizing::Content).show(ui, |ui, _| {
--                    // Small buttons that touch, as Photoshop's: the five fit beside Fill in a panel's width.
--                    Row::new().gap(Gap::None).show(ui, |ui, _| {
--                        let names = [&words.lock_transparency, &words.lock_pixels, &words.lock_position, &words.lock_artboard, &words.lock_all];
--                        let icons = ["grid", "brush", "move", "scan", "lock"];
--                        for ((kind, name), icon) in LockKind::ALL.into_iter().zip(names).zip(icons) {
--                            let held = props.locks;
--                            let included = kind != LockKind::All && held.all;
--                            let unavailable = live && !props.locks_enabled;
--                            let reason = if unavailable {
--                                Some(&words.locks_unavailable)
--                            } else if included {
--                                Some(&words.all_included)
--                            } else if kind == LockKind::Transparency && held.pixels {
--                                Some(&words.transparency_included)
--                            } else {
--                                None
--                            };
--                            let name = name.clone();
--                            let button = ToggleButton::new(name.clone(), Bind::given(held.get(kind) || included))
--                                .icon(IconId::new(icon))
--                                .icon_only()
--                                .size(ControlSize::Sm)
--                                .enabled(live && reason.is_none())
--                                .tooltip(TooltipSpec::new(name).disabled_text(reason.map_or_else(|| no_layer.clone(), |reason| reason.clone())));
--                            // Where the document takes no locks a screen reader hears why, not only the tooltip.
--                            let button = if unavailable { button.description(words.locks_unavailable.as_str()) } else { button };
--                            let button = button.show(ui);
--                            if let Some(on) = button.value() {
--                                events.push(LayerPropertyEdit::Lock { kind, on: *on });
+-            // Measure the lock strip with its own caption, independently of the Grid's field labels.
+-            Row::new().show(ui, |ui, _| {
+-                ColumnGroup::barrier(ui, |ui| {
+-                    Field::new(words.lock.clone()).sizing(Sizing::Content).enabled(lock_buttons_enabled).show(ui, |ui, _| {
+-                        Row::new().gap(Gap::None).show(ui, |ui, _| {
+-                            let names = [&words.lock_transparency, &words.lock_pixels, &words.lock_position, &words.lock_artboard, &words.lock_all];
+-                            let icons = ["grid", "brush", "move", "scan", "lock"];
+-                            for ((kind, name), icon) in LockKind::ALL.into_iter().zip(names).zip(icons) {
+-                                let held = props.locks;
+-                                let included = kind != LockKind::All && held.all;
+-                                let unavailable = live && !props.locks_enabled;
+-                                let not_taken = if unavailable {
+-                                    Some(&words.locks_unavailable)
+-                                } else if live && props.locks_not_applicable.get(kind) {
+-                                    Some(&words.lock_not_applicable)
+-                                } else {
+-                                    None
+-                                };
+-                                let reason = if not_taken.is_some() {
+-                                    not_taken
+-                                } else if included {
+-                                    Some(&words.all_included)
+-                                } else if kind == LockKind::Transparency && held.pixels {
+-                                    Some(&words.transparency_included)
+-                                } else {
+-                                    None
+-                                };
+-                                let disabled_reason = reason.unwrap_or(if live { &words.unavailable } else { &no_layer });
+-                                let name = name.clone();
+-                                let button = ToggleButton::new(name.clone(), Bind::given(held.get(kind) || included))
+-                                    .icon(IconId::new(icon))
+-                                    .icon_only()
+-                                    .size(ControlSize::Sm)
+-                                    .enabled(live && lock_buttons_enabled && reason.is_none())
+-                                    .tooltip(TooltipSpec::new(name).disabled_text(disabled_reason.clone()));
+-                                // Where the document or the layer does not take the lock a screen reader hears why, not
+-                                // only the tooltip.
+-                                let button = if let Some(why) = not_taken { button.description(why.as_str()) } else { button };
+-                                let button = button.show(ui);
+-                                if let Some(on) = button.value() {
+-                                    events.push(LayerPropertyEdit::Lock { kind, on: *on });
+-                                }
 -                            }
--                        }
+-                        });
 -                    });
 -                });
--                let caption = words.fill.clone();
--                let field = percent_field(ui, &caption, props.fill, editable, percent_tooltip(&caption));
--                events.extend(field.edits.into_iter().map(LayerPropertyEdit::Fill));
--                fill = Some((field.id, field.left_by_tab));
 -            });
+-            let caption = words.fill.clone();
 +            let line = row(1.0, 0.0, width);
 +            let ink = {
 +                let env = Env::of(ui);
@@ -4855,8 +4186,15 @@ index bca08196ab..c82228b8bd 100644
 +                let held = props.locks;
 +                let included = kind != LockKind::All && held.all;
 +                let unavailable = live && !props.locks_enabled;
-+                let reason = if unavailable {
++                let not_taken = if unavailable {
 +                    Some(&words.locks_unavailable)
++                } else if live && props.locks_not_applicable.get(kind) {
++                    Some(&words.lock_not_applicable)
++                } else {
++                    None
++                };
++                let reason = if not_taken.is_some() {
++                    not_taken
 +                } else if included {
 +                    Some(&words.all_included)
 +                } else if kind == LockKind::Transparency && held.pixels {
@@ -4864,28 +4202,35 @@ index bca08196ab..c82228b8bd 100644
 +                } else {
 +                    None
 +                };
++                let disabled_reason = reason.unwrap_or(if live { &words.unavailable } else { &no_layer });
 +                let name = name.clone();
 +                // The filter bar's compact buttons, so the locks read at the same size as its kinds.
 +                let button = KindButton::new(name.clone(), Bind::given(held.get(kind) || included), IconId::new(icon))
 +                    .size(ControlSize::Sm)
 +                    .id_salt(("lock", icon))
-+                    .enabled(live && reason.is_none())
-+                    .tooltip(TooltipSpec::new(name).disabled_text(reason.map_or_else(|| no_layer.clone(), |reason| reason.clone())));
-+                // Where the document takes no locks a screen reader hears why, not only the tooltip.
-+                let button = if unavailable { button.description(words.locks_unavailable.as_str()) } else { button };
++                    .enabled(live && lock_buttons_enabled && reason.is_none())
++                    .tooltip(TooltipSpec::new(name).disabled_text(disabled_reason.clone()));
++                // Where the document or the layer does not take the lock a screen reader hears why, not only the tooltip.
++                let button = if let Some(why) = not_taken { button.description(why.as_str()) } else { button };
 +                let button = button.show_at(ui, slot);
 +                if let Some(on) = button.value() {
 +                    events.push(LayerPropertyEdit::Lock { kind, on: *on });
 +                }
 +                slot = slot.translate(vec2(LOCK_SLOT, 0.0));
 +            }
-+            let (field, _) = pair(ui, 1.0, "fill", &words.fill, props.fill);
-+            events.extend(field.edits.into_iter().map(LayerPropertyEdit::Fill));
-+            fill = Some((field.id, field.left_by_tab));
+             let tooltip = if fill_enabled || !editable || !enabled {
+-                percent_tooltip(&caption)
++                percent_tooltip(&words.fill)
+             } else {
+-                TooltipSpec::new(caption.clone()).disabled_text(words.unavailable.clone())
++                TooltipSpec::new(words.fill.clone()).disabled_text(words.unavailable.clone())
+             };
+-            let field = percent_field(ui, &caption, props.fill, editable && fill_enabled, tooltip);
++            let (field, _) = pair(ui, 1.0, "fill", &words.fill, props.fill, editable && fill_enabled, tooltip);
+             events.extend(field.edits.into_iter().map(LayerPropertyEdit::Fill));
+             fill = Some((field.id, field.left_by_tab));
          });
-         // Tab and Shift+Tab off one of the two fields go to the other, not to the next stop in the panel.
-         if let (Some((opacity, off_opacity)), Some((fill, off_fill))) = (opacity, fill) {
-@@ -235,30 +272,41 @@ struct PercentField {
+@@ -295,24 +328,39 @@ struct PercentField {
      id: Id,
      /// Tab or Shift+Tab moved the focus off the field in this pass.
      left_by_tab: bool,
@@ -4899,22 +4244,15 @@ index bca08196ab..c82228b8bd 100644
  fn percent_field(ui: &mut Ui, caption: &Label, value: f64, enabled: bool, tooltip: TooltipSpec) -> PercentField {
 -    let mut out = PercentField { edits: EditEvents::new(), id: Id::NULL, left_by_tab: false };
 -    Field::new(caption.clone()).side(SideLabel::new().scrub(true)).sizing(Sizing::Content).show(ui, |ui, _| {
--        let field = NumberField::new(caption.clone(), Bind::given(Some(value)))
--            .range(0.0..=100.0)
--            .unit_kind(UnitKind::Percent)
+-        let field = percent_base(caption, value, enabled, tooltip.clone())
 -            .commit_decimals(0)
 -            .commit_typed(true)
+-            // A typed letter never reaches the text, as in the reference application; typed arithmetic still reads.
+-            .refuse_letters(true)
 -            .pointer_caret_on_focus(true)
--            .popup_slider(0.0..=100.0)
--            .scrub_by_label()
--            .enabled(enabled)
--            .tooltip(tooltip.clone())
+-            .popup_slider(PERCENT)
 -            .show(ui);
--        out = PercentField {
--            id: field.response.id,
--            left_by_tab: field.edit.left_by_tab.is_some(),
--            edits: field.edit.events.map(|typed| typed.unwrap_or(value)),
--        };
+-        out = PercentField { id: field.response.id, left_by_tab: field.edit.left_by_tab.is_some(), edits: percent_events(field.edit.events, value) };
 +    let mut out = PercentField { edits: EditEvents::new(), id: Id::NULL, left_by_tab: false, width: 0.0 };
 +    // The percentage reads as one text from the field's start, "100%", in the interface face.
 +    let look = |set: &mut craft_ui::runtime::env::Overrides| {
@@ -4922,22 +4260,19 @@ index bca08196ab..c82228b8bd 100644
 +    };
 +    let shown = with_env(ui, look, |ui| {
 +        Field::new(caption.clone()).side(SideLabel::new().scrub(true)).sizing(Sizing::Content).show(ui, |ui, _| {
-+            let field = NumberField::new(caption.clone(), Bind::given(Some(value)))
-+                .range(0.0..=100.0)
-+                .unit_kind(UnitKind::Percent)
++            let field = percent_base(caption, value, enabled, tooltip.clone())
 +                .commit_decimals(0)
 +                .commit_typed(true)
++                // A typed letter never reaches the text, as in the reference application; typed arithmetic still reads.
++                .refuse_letters(true)
 +                .pointer_caret_on_focus(true)
-+                .popup_slider(0.0..=100.0)
++                .popup_slider(PERCENT)
 +                .sizing(Sizing::Content)
-+                .scrub_by_label()
-+                .enabled(enabled)
-+                .tooltip(tooltip.clone())
 +                .show(ui);
 +            out = PercentField {
 +                id: field.response.id,
 +                left_by_tab: field.edit.left_by_tab.is_some(),
-+                edits: field.edit.events.map(|typed| typed.unwrap_or(value)),
++                edits: percent_events(field.edit.events, value),
 +                width: 0.0,
 +            };
 +        })
@@ -4945,20 +4280,7 @@ index bca08196ab..c82228b8bd 100644
 +    out.width = shown.output.rect.width();
      out
  }
-diff --git a/crates/layers/src/ui/tree.rs b/crates/layers/src/ui/tree.rs
-index 9674b6932f..34b42b097c 100644
---- a/crates/layers/src/ui/tree.rs
-+++ b/crates/layers/src/ui/tree.rs
-@@ -109,7 +109,8 @@ pub trait LayerTree: PlainData {
-     /// Whether a drag of rows may drop here. A drop the app refuses shows no marker and takes
-     /// nothing (PhotoCraft: nothing goes below the Background; a multi-selection is not copied
-     /// onto one of its own rows; DesignCraft: a locked or hidden layer takes drops only with
--    /// Cmd/Ctrl, read from `mods`). Accepts every drop by default.
-+    /// Cmd/Ctrl, read from `mods`). Accepts every drop by default. The place a move of layers lands at (`mv.to`) counts
-+    /// the layers of `mv.parent` that stay, top first, not the rows on show.
-     fn accepts_drop(&self, mv: &ReorderMove<LayerRowKey<Self::Id>>, mods: Mods) -> bool {
-         let _ = (mv, mods);
-         true
+ 
 diff --git a/crates/ui-canvas/src/canvas/full_window.rs b/crates/ui-canvas/src/canvas/full_window.rs
 index ac358f8cf3..98aeba5911 100644
 --- a/crates/ui-canvas/src/canvas/full_window.rs
@@ -5035,24 +4357,8 @@ index e5e78706b2..1bccc48743 100644
 -  <circle cx="12" cy="12" r="3" />
 +  <circle cx="12" cy="12" r="2.6" fill="currentColor" />
  </svg>
-diff --git a/crates/ui-contract/src/contract/items/drag.rs b/crates/ui-contract/src/contract/items/drag.rs
-index 453577576e..86153043c1 100644
---- a/crates/ui-contract/src/contract/items/drag.rs
-+++ b/crates/ui-contract/src/contract/items/drag.rs
-@@ -100,6 +100,11 @@ fn drop_spot(
-         return Some(Spot { over, insert: over, parent: None, mark: DropMark::Into(Rect::from_min_max(low, high)) });
-     }
-     if let Some(step) = groups {
-+        // In the empty room below the rows the items land after everything, at the top level, whatever holds the last row.
-+        if past && !matches!(nav, NavShape::Spatial) && at.y > row.max.y {
-+            let line = DropMark::line(to_screen(Pos2::new(row.min.x, row.max.y)), to_screen(row.max));
-+            return Some(Spot { over, insert: outline.len(), parent: None, mark: line });
-+        }
-         let gap = reorder::tree_gap_at(outline, over, row, rtl, step, at);
-         let parent = gap.parent;
-         return Some(Spot { over, insert: gap.insert, parent, mark: gap.mark.mapped(to_screen) });
 diff --git a/crates/ui-contract/src/contract/reorder.rs b/crates/ui-contract/src/contract/reorder.rs
-index d7336200fc..803981439b 100644
+index 2506bd2656..0f307d2163 100644
 --- a/crates/ui-contract/src/contract/reorder.rs
 +++ b/crates/ui-contract/src/contract/reorder.rs
 @@ -8,13 +8,16 @@ use crate::runtime::keys::Intents;
@@ -5088,10 +4394,10 @@ index d7336200fc..803981439b 100644
  
  /// Whether a scroller under the pointer took the drag's edge step in this pass.
 diff --git a/crates/ui-contract/src/primitives/mod.rs b/crates/ui-contract/src/primitives/mod.rs
-index 15f17cf223..2f0a8369a3 100644
+index c6768435c5..4880a90dd9 100644
 --- a/crates/ui-contract/src/primitives/mod.rs
 +++ b/crates/ui-contract/src/primitives/mod.rs
-@@ -57,6 +57,7 @@ pub use kit::{
+@@ -61,6 +61,7 @@ pub use kit::{
  };
  pub use marker::{Marker, MarkerSize};
  pub use paint_slot::PaintSlot;
@@ -5100,19 +4406,19 @@ index 15f17cf223..2f0a8369a3 100644
  pub use reset_mark::ResetMark;
  pub use rule::{RectSide, Rule, RuleKind};
 diff --git a/crates/ui-contract/src/primitives/pointer_art.rs b/crates/ui-contract/src/primitives/pointer_art.rs
-index c16e1dbd22..92610416b3 100644
+index ac656dba98..85f1726c69 100644
 --- a/crates/ui-contract/src/primitives/pointer_art.rs
 +++ b/crates/ui-contract/src/primitives/pointer_art.rs
-@@ -13,7 +13,7 @@ use crate::style::Ink;
- use crate::style::UiTokens;
- pub(crate) use art::Art;
- use art::Mark;
--use craft_behavior::{CountMark, CursorBadge, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
-+use craft_behavior::{CountMark, CursorBadge, IconId, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
+@@ -17,7 +17,7 @@ pub(crate) use art::Art;
+ #[doc(hidden)]
+ pub use art::raster_builds;
+ use art::{Mark, Outline};
+-use craft_behavior::{CountMark, CursorBadge, CursorIcon, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
++use craft_behavior::{CountMark, CursorBadge, CursorIcon, IconId, OutlineWeight, PaintedCursor, PointerGlyph, RingTone};
  use craft_i18n::Direction;
  use egui::{Color32, Pos2, Rect, Stroke, Vec2};
- use std::cell::RefCell;
-@@ -133,6 +133,7 @@ pub(crate) fn pointer_art(env: &Env, cursor: &PaintedCursor, closed: bool, marks
+ use fit::Fit;
+@@ -179,6 +179,7 @@ fn art_of(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool, fit
          PaintedCursor::Resize { dir, .. } => double_arrows(&pen, &[unit(*dir, Vec2::X)]),
          PaintedCursor::NotAllowed => not_allowed(&pen),
          PaintedCursor::Zoom { out, .. } => zoom(&pen, *out),
@@ -5120,7 +4426,7 @@ index c16e1dbd22..92610416b3 100644
          PaintedCursor::Tool { icon, hotspot, badge, .. } => {
              let side = if monochrome { ICON_UNITS } else { env.tokens.size.icon.md };
              let icon = SvgIcon::of(&env.tokens, env.direction, side, icon, Mirror::Auto);
-@@ -162,6 +163,43 @@ pub(crate) fn pointer_art(env: &Env, cursor: &PaintedCursor, closed: bool, marks
+@@ -236,6 +237,43 @@ fn art_of(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool, fit
      pen.art.into_inner()
  }
  
@@ -5165,19 +4471,19 @@ index c16e1dbd22..92610416b3 100644
  /// ring visible over its own colour.
  const TONED_HALO_ALPHA: u8 = 64;
 diff --git a/crates/ui-contract/src/runtime/cursor.rs b/crates/ui-contract/src/runtime/cursor.rs
-index 71c6bc831b..0f0648b2bd 100644
+index d8871f5014..8418f5af92 100644
 --- a/crates/ui-contract/src/runtime/cursor.rs
 +++ b/crates/ui-contract/src/runtime/cursor.rs
 @@ -7,7 +7,7 @@ use crate::runtime::egui::{output, pass, viewports};
  use crate::runtime::frame::PerViewport;
  use crate::runtime::windows;
  use craft_behavior::cursor::pick_index;
--use craft_behavior::{Cursor, CursorIcon, CursorPriority, PaintedCursor};
-+use craft_behavior::{Cursor, CursorBadge, CursorIcon, CursorPriority, PaintedCursor, PointerGlyph};
- use craft_host::target::{Caps, Os};
- use egui::{Context, Rect, ViewportId};
+-use craft_behavior::{Cursor, CursorIcon, CursorPriority, IconId, PaintedCursor};
++use craft_behavior::{Cursor, CursorBadge, CursorIcon, CursorPriority, IconId, PaintedCursor, PointerGlyph};
+ use craft_host::target::{Caps, Os, Runtime};
+ use egui::{Context, Pos2, Rect, Vec2, ViewportId};
  use std::any::Any;
-@@ -142,6 +142,7 @@ pub(crate) fn end_pass(ctx: &Context) {
+@@ -269,6 +269,7 @@ pub(crate) fn end_pass(ctx: &Context) {
              Some(at) => (state.requests.get(at).map(|(cursor, _)| cursor.clone()), state.regions.get(at).copied().flatten()),
              None => (None, None),
          };
@@ -5185,7 +4491,7 @@ index 71c6bc831b..0f0648b2bd 100644
          state.requests.clear();
          state.regions.clear();
          state.region = region;
-@@ -161,6 +162,52 @@ pub(crate) fn end_pass(ctx: &Context) {
+@@ -293,6 +294,52 @@ pub(crate) fn end_pass(ctx: &Context) {
      }
  }
  
@@ -5239,24 +4545,27 @@ index 71c6bc831b..0f0648b2bd 100644
  /// ([`Caps::SYSTEM_CURSOR`]). A host without it (Wayland with no cursor theme, where a hidden pointer never comes
  /// back) keeps the system pointer, and no painted cursor is drawn or handed to the window.
 diff --git a/crates/ui-contract/src/style/surface.rs b/crates/ui-contract/src/style/surface.rs
-index 4eceb74b99..377c267ae0 100644
+index 2d4aed447e..76a91b12e6 100644
 --- a/crates/ui-contract/src/style/surface.rs
 +++ b/crates/ui-contract/src/style/surface.rs
-@@ -115,7 +115,8 @@ pub(crate) fn surface_style(tokens: &UiTokens, kind: SurfaceKind) -> SurfaceStyl
-         K::Knob => c.surface.knob,
-         K::Scrim => c.surface.scrim,
-         K::Frame => Rgba::TRANSPARENT,
--        K::Brand => c.accent.strong,
+@@ -141,7 +141,11 @@ pub(crate) fn surface_style(tokens: &UiTokens, kind: SurfaceKind) -> SurfaceStyl
+     use SurfaceKind as K;
+     let c = &tokens.color;
+     let r = &tokens.shape.radius;
+-    let fill = kind.fill_token().map_or(Rgba::TRANSPARENT, |token| c.get(token));
++    let fill = match kind {
 +        // The title bar's own grey, which no theme token holds.
 +        K::Brand => Rgba::rgb(0x32, 0x32, 0x32),
-     };
++        _ => kind.fill_token().map_or(Rgba::TRANSPARENT, |token| c.get(token)),
++    };
      let radius = match kind {
          K::Background | K::Canvas | K::Chrome | K::Scrim | K::Brand | K::ToolPalette => 0.0,
+         K::Panel | K::Frame => r.panel,
 diff --git a/crates/ui-panels/src/dialog/frame.rs b/crates/ui-panels/src/dialog/frame.rs
-index c59cd81af5..a194f2e002 100644
+index ef580f674f..2b82084323 100644
 --- a/crates/ui-panels/src/dialog/frame.rs
 +++ b/crates/ui-panels/src/dialog/frame.rs
-@@ -309,7 +309,10 @@ pub(crate) fn footer_in(
+@@ -378,7 +378,10 @@ pub(crate) fn footer_in(
          // in the place and scope it has under their column, so its controls keep their state and focus.
          let across = cx.footer_across();
          // Their row stays on one line, so it measures as wide as it stands and is not taken when it does not fit.
@@ -5269,10 +4578,10 @@ index c59cd81af5..a194f2e002 100644
              bar.column().show_footer(ui).picked
          } else if content.is_some() && !across {
 diff --git a/crates/ui-panels/src/dialog/modal.rs b/crates/ui-panels/src/dialog/modal.rs
-index b9a93b6324..3484a2b20d 100644
+index 9f8cbed92a..beb6c77909 100644
 --- a/crates/ui-panels/src/dialog/modal.rs
 +++ b/crates/ui-panels/src/dialog/modal.rs
-@@ -345,6 +345,13 @@ impl<'a> Dialog<'a> {
+@@ -408,6 +408,13 @@ impl<'a> Dialog<'a> {
          self
      }
  
@@ -5287,10 +4596,10 @@ index b9a93b6324..3484a2b20d 100644
      /// brand accent.
      #[must_use]
 diff --git a/crates/ui-panels/src/sections/footer.rs b/crates/ui-panels/src/sections/footer.rs
-index 723ab648e3..3ef3233c2f 100644
+index 5a228fb8ff..82bd9bb12d 100644
 --- a/crates/ui-panels/src/sections/footer.rs
 +++ b/crates/ui-panels/src/sections/footer.rs
-@@ -1052,7 +1052,10 @@ impl FooterBar {
+@@ -1086,7 +1086,10 @@ impl FooterBar {
                      for at in order {
                          let button = &buttons[at];
                          let variant = match button.role {
@@ -5303,10 +4612,10 @@ index 723ab648e3..3ef3233c2f 100644
                              DialogRole::Destructive => Variant::DANGER,
                              // Production shows Cancel and Don't Save as plain text beside the accented answer.
 diff --git a/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs b/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs
-index 0d0b0dd71f..b791b62d7f 100644
+index 571a4b7d10..3e1d1ff0a5 100644
 --- a/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs
 +++ b/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs
-@@ -452,6 +452,10 @@ pub struct ParamDialog<'a> {
+@@ -462,6 +462,10 @@ pub struct ParamDialog<'a> {
      /// Whether the dialog has the Preview check box: the host previews its values while the box is on.
      #[prop]
      previews: bool,
@@ -5317,7 +4626,7 @@ index 0d0b0dd71f..b791b62d7f 100644
      /// The Preview check box's value; without it the dialog keeps it, and every open starts with the box on.
      #[prop]
      preview_on: Option<Bind<'a, bool>>,
-@@ -601,6 +605,7 @@ impl<'a> ParamDialog<'a> {
+@@ -621,6 +625,7 @@ impl<'a> ParamDialog<'a> {
              enter_confirms: true,
              opens_on_field: false,
              previews: false,
@@ -5325,7 +4634,7 @@ index 0d0b0dd71f..b791b62d7f 100644
              preview_on: None,
              preview: None,
              preview_pager: None,
-@@ -755,6 +760,7 @@ impl<'a> ParamDialog<'a> {
+@@ -778,6 +783,7 @@ impl<'a> ParamDialog<'a> {
              enter_confirms,
              opens_on_field,
              previews,
@@ -5333,7 +4642,7 @@ index 0d0b0dd71f..b791b62d7f 100644
              preview_on,
              preview,
              preview_pager,
-@@ -841,7 +847,7 @@ impl<'a> ParamDialog<'a> {
+@@ -873,7 +879,7 @@ impl<'a> ParamDialog<'a> {
          if let Some(open) = open {
              form = form.opened(open);
          }
@@ -5342,7 +4651,7 @@ index 0d0b0dd71f..b791b62d7f 100644
              form = form.preview(preview_on).button_place(layout.button_place());
          }
          // The pane shows only in a dialog that previews.
-@@ -1043,7 +1049,7 @@ impl<'a> ParamDialog<'a> {
+@@ -1068,7 +1074,7 @@ impl<'a> ParamDialog<'a> {
              result,
              rows,
              values: shown.value,
@@ -5352,15 +4661,15 @@ index 0d0b0dd71f..b791b62d7f 100644
              preview_click: shown_preview.clicked,
              action,
 diff --git a/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs b/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs
-index d06effe72b..5caba183df 100644
+index cd833dcb59..9022b37af6 100644
 --- a/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs
 +++ b/crates/ui-patterns/src/patterns/form_dialogs/new_document.rs
 @@ -23,15 +23,16 @@ use crate::layout_components::{Grid, Stack};
  
  use crate::patterns::presets::{GroupPath, NamedPresetEvent, PresetLibrary, PresetWords as LibraryWords};
  
--use crate::runtime::env::{Env, Label, Units};
-+use crate::runtime::env::{Env, Label, ThemeScope, Units};
+-use crate::runtime::env::{Env, Label, UnitKind, Units};
++use crate::runtime::env::{Env, Label, ThemeScope, UnitKind, Units};
  use crate::runtime::overlay::CloseReason;
  use crate::style::SurfaceKind;
  use craft_behavior::{ColumnWidth, PixelSize};
@@ -5374,7 +4683,7 @@ index d06effe72b..5caba183df 100644
  
  pub use cards::PresetCardLook;
  use cards::{Left, TabId};
-@@ -354,10 +355,14 @@ impl<S: DocumentSettings> Outcome for NewDocumentOutput<S> {
+@@ -355,10 +356,14 @@ impl<S: DocumentSettings> Outcome for NewDocumentOutput<S> {
  const COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(1.0), ColumnWidth::Fixed(DETAILS_WIDTH)];
  
  /// The width of the details column, in points.
@@ -5392,7 +4701,7 @@ index d06effe72b..5caba183df 100644
  
  /// The least size the user can resize the dialog to, in points: as wide as it opens.
  const LEAST_SIZE: egui::Vec2 = egui::vec2(860.0, 530.0);
-@@ -786,6 +791,10 @@ impl<'a, S: DocumentSettings> NewDocumentDialog<'a, S> {
+@@ -810,6 +815,10 @@ impl<'a, S: DocumentSettings> NewDocumentDialog<'a, S> {
          dialog = dialog.shaped(move |dialog| {
              // The category tabs follow the title at once, with no rule between them.
              let dialog = dialog.title_rule(false).resizable(true).overlay(|overlay| overlay.size(OPEN_SIZE).min_size(LEAST_SIZE));
@@ -5404,7 +4713,7 @@ index d06effe72b..5caba183df 100644
                  Some(key) => dialog.remember(key),
                  None => dialog,
 diff --git a/crates/ui-patterns/src/patterns/form_dialogs/new_document/cards.rs b/crates/ui-patterns/src/patterns/form_dialogs/new_document/cards.rs
-index ba45295506..8050d7c896 100644
+index e0e700d719..39ae9fa0b5 100644
 --- a/crates/ui-patterns/src/patterns/form_dialogs/new_document/cards.rs
 +++ b/crates/ui-patterns/src/patterns/form_dialogs/new_document/cards.rs
 @@ -13,7 +13,7 @@ use crate::runtime::env::{Env, EnvValue, Label, UnitKind};
@@ -5437,7 +4746,7 @@ index ba45295506..8050d7c896 100644
              // Square pictures fill their cards: a grid whose every card paints its own picture takes their aspect.
              .aspect(if read.pictures.is_some() && !cards.is_empty() && cards.iter().all(|card| card.picture.is_some()) { 1.0 } else { 2.0 });
          if look == PresetCardLook::Glyph {
-@@ -464,10 +467,9 @@ fn tile_of<'p, S: DocumentSettings>(card: &DocumentCard<S>, look: PresetCardLook
+@@ -471,10 +474,9 @@ fn tile_of<'p, S: DocumentSettings>(card: &DocumentCard<S>, look: PresetCardLook
              }
              PresetCardLook::Page | PresetCardLook::PageTile => tile.page(page.0, page.1),
              PresetCardLook::Glyph => {
@@ -5451,7 +4760,7 @@ index ba45295506..8050d7c896 100644
              }
          },
      };
-@@ -493,27 +495,101 @@ fn page_rect(room: Rect, width: f64, height: f64) -> Rect {
+@@ -500,27 +502,101 @@ fn page_rect(room: Rect, width: f64, height: f64) -> Rect {
  }
  
  /// The tallest side of a card's glyph, in points.
@@ -5634,7 +4943,7 @@ index 0000000000..7728993a5d
 +  }
 +}
 diff --git a/crates/ui-shell/src/shell/start.rs b/crates/ui-shell/src/shell/start.rs
-index 1b4f301db6..ecabae810c 100644
+index c3c15bae1b..767beed38d 100644
 --- a/crates/ui-shell/src/shell/start.rs
 +++ b/crates/ui-shell/src/shell/start.rs
 @@ -20,12 +20,12 @@ use crate::list::{List, ListRow, RowEvent, ThumbAspect, TrailingFace, TrailingPa
@@ -5652,31 +4961,35 @@ index 1b4f301db6..ecabae810c 100644
  use crate::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TileMark};
  use craft_behavior::{DisplayOrder, IconId, ItemSource, Proposal, SelectionChange, keyed};
  use craft_theme::variant::{CustomVariant, Emphasis, RadiusStep, Tone, VariantLook};
-@@ -822,7 +822,8 @@ impl StartScreen<'_> {
+@@ -849,11 +849,8 @@ impl StartScreen<'_> {
          if layout == StartLayout::Column {
              ui.painter().rect_filled(room, CornerRadius::ZERO, rgba_color(env.tokens.color.surface.page));
          } else {
--            paint_surround(ui.painter(), CheckerArea::Rect(room, CornerRadius::ZERO), &SurroundLook::of(&env.tokens).shown(env.canvas_pattern));
+-            let mut look = SurroundLook::of(&env.tokens);
+-            if on_start_page {
+-                look.fill = rgba_color(env.tokens.color.surface.page);
+-            }
+-            paint_surround(ui.painter(), CheckerArea::Rect(room, CornerRadius::ZERO), &look.shown(env.canvas_pattern));
 +            // The grey of the Home page around it, not the canvas's.
 +            ui.painter().rect_filled(room, CornerRadius::ZERO, egui::Color32::from_rgb(0x1e, 0x1e, 0x1e));
          }
  
          let rail_stack = || Stack::new().gap(Gap::Tight).pad(Pad::Regular).label(words.start_links.clone());
 diff --git a/crates/ui-widgets/src/buttons/mod.rs b/crates/ui-widgets/src/buttons/mod.rs
-index 44f6e40359..2855c37081 100644
+index 67bb4f7a91..4a6c31ef88 100644
 --- a/crates/ui-widgets/src/buttons/mod.rs
 +++ b/crates/ui-widgets/src/buttons/mod.rs
-@@ -279,7 +279,7 @@ pub const PILL_OUTLINE: craft_theme::Variant =
+@@ -313,7 +313,7 @@ pub const PILL_OUTLINE: craft_theme::Variant =
      craft_theme::Variant::Custom(craft_theme::CustomVariant::new::<button::ButtonStyleKey>("craft_ui.pill-outline", pill_outline_look));
  
  fn pill_accept_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
--    craft_theme::VariantLook::of(craft_theme::Emphasis::Solid, craft_theme::variant::Tone::Accent, tokens).radius(craft_theme::RadiusStep::Full)
+-    craft_theme::VariantLook::of(craft_theme::Emphasis::Primary, craft_theme::variant::Tone::Accent, tokens).radius(craft_theme::RadiusStep::Full)
 +    craft_theme::Variant::PRIMARY.resolve(tokens).radius(craft_theme::RadiusStep::Full)
  }
  
  fn pill_outline_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
 diff --git a/crates/ui-widgets/src/controls/disclosure.rs b/crates/ui-widgets/src/controls/disclosure.rs
-index 16ff31972c..da12cbc283 100644
+index c85360a061..c87df9e894 100644
 --- a/crates/ui-widgets/src/controls/disclosure.rs
 +++ b/crates/ui-widgets/src/controls/disclosure.rs
 @@ -19,9 +19,8 @@ const ARM: f32 = 0.1;
@@ -5691,7 +5004,7 @@ index 16ff31972c..da12cbc283 100644
  
  /// Which arrow a [`DisclosureGlyph`] draws.
  #[derive(Clone, Copy, Debug, PartialEq, Eq, crate::contract::MemoProps)]
-@@ -87,7 +86,7 @@ impl DisclosureGlyph {
+@@ -121,7 +120,7 @@ impl DisclosureGlyph {
  
      /// Whether the arrow is a filled shape rather than a stroked chevron.
      const fn filled(&self) -> bool {
@@ -5700,7 +5013,7 @@ index 16ff31972c..da12cbc283 100644
      }
  
      /// The icon of the arrow after the text of a picker's face or a field with a list: the chevron. A component reads
-@@ -127,11 +126,10 @@ impl DisclosureGlyph {
+@@ -171,11 +170,10 @@ impl DisclosureGlyph {
          let flip = if rtl { -1.0 } else { 1.0 };
          let center = rect.center();
          let points: [Vec2; 3] = if self.filled() {
@@ -5714,48 +5027,13 @@ index 16ff31972c..da12cbc283 100644
              [Vec2::new(-arm, -arm * 2.0), Vec2::new(arm, 0.0), Vec2::new(-arm, arm * 2.0)]
          };
          points
-diff --git a/crates/ui-widgets/src/list/row.rs b/crates/ui-widgets/src/list/row.rs
-index 82081fcb50..aa0c6a256c 100644
---- a/crates/ui-widgets/src/list/row.rs
-+++ b/crates/ui-widgets/src/list/row.rs
-@@ -622,6 +622,8 @@ pub struct ListRow<'a> {
-     pub(super) fit: Option<ThumbAspect>,
-     /// Fitted thumbnails stand the row as tall as their box, not their tallest picture (`thumb_box_high`).
-     pub(super) fit_box_high: bool,
-+    /// The first thumbnail's slot has no frame (`thumb_bare`).
-+    pub(super) bare_first: bool,
-     pub(super) first: Option<ThumbPaint<'a>>,
-     pub(super) extras: Vec<Thumb<'a>>,
-     /// The thumbnails the row's editing is aimed at: one target, or several together (`[ThumbTarget; N]`), framed
-@@ -794,6 +796,7 @@ impl<'a> ListRow<'a> {
-             thumb_aspect: ThumbAspect::SQUARE,
-             fit: None,
-             fit_box_high: false,
-+            bare_first: false,
-             first: None,
-             extras: Vec::new(),
-             targets: ThumbTargets::default(),
-@@ -1023,6 +1026,13 @@ impl<'a> ListRow<'a> {
-         self
-     }
- 
-+    /// The first thumbnail's slot draws no frame: a layer whose slot holds a small sign of its kind, not a picture.
-+    #[must_use]
-+    pub fn thumb_bare(mut self, bare: bool) -> Self {
-+        self.bare_first = bare;
-+        self
-+    }
-+
-     /// A thumbnail after the first and any earlier extra ones, of the same size and frame (a layer's mask). Extra
-     /// thumbnails never drop out for width: the label is cut first. Nothing is drawn without a first thumbnail.
-     #[must_use]
 diff --git a/crates/ui-widgets/src/list/row/paint.rs b/crates/ui-widgets/src/list/row/paint.rs
-index 440584024a..d14a68a517 100644
+index 4c64b600b7..95f9743adb 100644
 --- a/crates/ui-widgets/src/list/row/paint.rs
 +++ b/crates/ui-widgets/src/list/row/paint.rs
-@@ -18,6 +18,15 @@ use craft_behavior::{Flow, IconId, Mixed, PartRef};
- use craft_theme::{ControlSize, Stateful, States};
- use egui::{CornerRadius, Pos2, Rect, Vec2};
+@@ -28,6 +28,15 @@ pub(super) fn part_face<C: Show>(ui: &mut PaintUi<'_>, key: PartRef, face: C, on
+     }
+ }
  
 +/// How far each arm of a target's corner brackets runs, as a share of the framed side.
 +const BRACKET_SHARE: f32 = 0.33;
@@ -5767,11 +5045,11 @@ index 440584024a..d14a68a517 100644
 +const CLIP_STEM: f32 = 7.0;
 +
  impl ListRow<'_> {
-     /// Whether the trailing part `key` shows: a `revealed` one only on a hovered or `selected` row, while it has focus
-     /// or while the menu it opens is open. A part that does not show is neither painted nor exposed.
-@@ -68,6 +77,16 @@ impl ListRow<'_> {
-                         TrailingFace::Icon(icon) => {
-                             ui.face(key, IconButton::new(icon.clone()).focusable(false).enabled(*enabled).glyphs(GlyphRole::PanelRail))
+     /// Whether the trailing part `key` shows: a `revealed` one only on a hovered or `selected` row, while it has focus,
+     /// while the menu it opens is open, or while it is a toggle that is `on`. A declared part can be
+@@ -108,6 +117,16 @@ impl ListRow<'_> {
+                             let role = if *rests_on { GlyphRole::Control } else { GlyphRole::PanelRail };
+                             part_face(ui, key, IconButton::new(icon.clone()).focusable(false).enabled(*enabled).glyphs(role), on_fill);
                          }
 +                        // A layer's effects unfold under a fine chevron: up while they show, down while they are closed.
 +                        TrailingFace::Disclosure { open } if self.layer => {
@@ -5783,58 +5061,47 @@ index 440584024a..d14a68a517 100644
 +                            ];
 +                            ui.draw().stroke(&PaintShape::Path(path), StrokeWidth::Thin, cx.resolve(&cx.style.text.color));
 +                        }
-                         TrailingFace::Disclosure { open } => ui.face(key, Disclosure::new(Bind::given(*open)).node(false).enabled(*enabled)),
-                         TrailingFace::Strong(text) => {
-                             let part = StateSet::new(if *enabled { State::Rest } else { State::Disabled }, Flags::empty(), StateMix::REST);
-@@ -84,7 +103,8 @@ impl ListRow<'_> {
+                         TrailingFace::Disclosure { open } => {
+                             part_face(ui, key, Disclosure::new(Bind::given(*open)).node(false).enabled(*enabled), on_fill);
+                         }
+@@ -144,7 +163,8 @@ impl ListRow<'_> {
      }
  
      pub(super) fn paint_toggles(&self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>, placed: &Placed) {
 -        let icon = cx.style.sizes.mark;
 +        // A layer's sub-rows show their eyes as large as the layers do.
 +        let icon = if self.layer { cx.style.sizes.icon } else { cx.style.sizes.mark };
+         let form = RowForm::of(self.option, self.command);
          for (at, cell) in &placed.toggles {
              let toggle = &self.toggles[*at];
-             let part = TOGGLE.at(*at as u64);
-@@ -101,7 +121,8 @@ impl ListRow<'_> {
-                 }
-                 ToggleFace::Icons { on, off } => {
+@@ -182,7 +202,8 @@ impl ListRow<'_> {
+                         continue;
+                     }
                      if toggle.off_box && toggle.state == ToggleState::Off {
 -                        let r = PaintShape::Rect(Rect::from_center_size(cell.center(), Vec2::splat(icon)), CornerRadius::ZERO);
 +                        let side = if self.layer { (icon * OFF_BOX_SHARE).round() } else { icon };
 +                        let r = PaintShape::Rect(Rect::from_center_size(cell.center(), Vec2::splat(side)), CornerRadius::ZERO);
                          let draw = ui.draw();
                          draw.fill(&r, cx.style.toggle_box_fill);
-                         draw.stroke(&r, StrokeWidth::Thin, cx.style.toggle_box);
-@@ -117,6 +138,8 @@ impl ListRow<'_> {
+                         let ink = if self.toggle_closed(toggle) { glyph_ink(cx, part, false) } else { cx.style.toggle_box };
+@@ -203,6 +224,8 @@ impl ListRow<'_> {
                              spec.ink(Ink::OnDark)
-                         } else if toggle.state == ToggleState::On && toggle.on_tone != craft_theme::variant::Tone::Neutral {
-                             spec.color(ui.with_style(cx.resolved.variant, |scx| scx.tone(toggle.on_tone)))
+                         } else if toned {
+                             spec.color(cx.resolve(&ui.with_style(cx.resolved.variant, |scx| row_ink_of(scx, scx.tone(toggle.on_tone), form))))
 +                        } else if self.layer && toggle.state == ToggleState::On {
 +                            spec.color(cx.resolve(&cx.style.text.color))
                          } else {
                              spec.color(glyph_ink(cx, part, toggle.state == ToggleState::On))
                          };
-@@ -131,7 +154,6 @@ impl ListRow<'_> {
+@@ -219,7 +242,6 @@ impl ListRow<'_> {
          let style = cx.style;
          let frame = style.sizes.thumb_frame;
          let outset = style.sizes.tight;
 -        let arm = style.sizes.gap;
          let rects: Vec<Rect> = placed.first.into_iter().chain(placed.extras.iter().map(|(thumb, _)| *thumb)).collect();
-         let mut paints = self.first.take().into_iter().map(Some).chain(self.extras.iter_mut().map(|extra| extra.paint.take()));
-         for (at, thumb) in rects.iter().enumerate() {
-@@ -139,7 +161,9 @@ impl ListRow<'_> {
-                 let _ = ui.child(("thumb", at), thumb.shrink(frame), RowThumb::new(paint));
-             }
-             // The frame is the slot's square edge, and the picture fills the slot inside it.
--            ui.draw().stroke(&PaintShape::Rect(*thumb, CornerRadius::ZERO), StrokeWidth::Thin, style.thumb_frame);
-+            if at > 0 || !self.bare_first {
-+                ui.draw().stroke(&PaintShape::Rect(*thumb, CornerRadius::ZERO), StrokeWidth::Thin, style.thumb_frame);
-+            }
-         }
-         // Adjacent targets are one target together (a frame and its content): one set of brackets frames them all.
-         let mut at = 0;
-@@ -163,10 +187,11 @@ impl ListRow<'_> {
+         // Whether the first thumbnail's slot gets its frame: an inked painter says so.
+         let first_framed = std::cell::Cell::new(true);
+@@ -262,10 +284,11 @@ impl ListRow<'_> {
                  continue;
              }
              let r = framed.expand(outset);
@@ -5847,7 +5114,7 @@ index 440584024a..d14a68a517 100644
                  draw.stroke(&PaintShape::Path(path), StrokeWidth::Medium, ink);
              }
          }
-@@ -177,10 +202,8 @@ impl ListRow<'_> {
+@@ -276,10 +299,8 @@ impl ListRow<'_> {
              if !*linked && !shows_unlinked(&cx.part_state(LINK.at(at as u64))) {
                  continue;
              }
@@ -5857,21 +5124,23 @@ index 440584024a..d14a68a517 100644
 -            ui.draw().icon(side, &IconSpec::svg(id).color(color));
 +            draw_chain(&ui.draw(), slot.center(), *linked, color);
          }
-     }
- 
-@@ -519,11 +542,25 @@ fn glyph_ink(cx: &Cx<'_, ListRow<'_>>, part: PartRef, on: bool) -> StyleColor {
-     StateSet::new(cell.state, row.flags, StateMix::new(cell.t.hover, cell.t.press, row.t.on)).resolve(&look.color)
+         if let (Some(status), Some(slot)) = (&self.thumb_status, self.badge_slot(placed, &style.sizes, cx.flow.is_rtl()))
+             && let Some(icon) = tone_icon(status.tone)
+@@ -687,12 +708,25 @@ fn toggle_lamp(draw: &Draw<'_>, cx: &Cx<'_, ListRow<'_>>, part: PartRef, face: R
+     lamp_face_unlit(draw, face, level, draw.role(|c| c.accent.indicator), cx.style.toggle_box_fill, &cell, inks);
  }
  
--/// The down-right clipping mark: a stem down from the top, then a leg toward the reading end with an arrowhead.
-+/// The clipping mark, a small arrow bent down toward the layer below that ends a few points before the thumbnail: a
-+/// short bar on top, a stem down from its start and a filled head.
- pub(super) fn draw_clip_arrow(draw: &Draw<'_>, slot: Rect, rtl: bool, ink: StyleColor) {
+-/// The clipping mark: a short arm at the top on the thumbnail's side, then a stem down to an arrowhead that points at
+-/// the layer below, the clipping base. The arm reaches right, or left when `mirrored`.
+-pub(super) fn draw_clip_arrow(draw: &Draw<'_>, slot: Rect, mirrored: bool, ink: StyleColor) {
 -    let side = slot.width().min(slot.height());
 -    let square = Rect::from_center_size(slot.center(), Vec2::splat(side));
--    let at = |x: f32, y: f32| Pos2::new(if rtl { square.right() - x * side } else { square.left() + x * side }, square.top() + y * side);
--    draw.stroke(&PaintShape::Path(vec![at(0.2, 0.2), at(0.2, 0.7), at(0.8, 0.7)]), StrokeWidth::Medium, ink);
--    draw.stroke(&PaintShape::Path(vec![at(0.6, 0.45), at(0.85, 0.7), at(0.6, 0.95)]), StrokeWidth::Medium, ink);
+-    let at = |x: f32, y: f32| Pos2::new(if mirrored { square.right() - x * side } else { square.left() + x * side }, square.top() + y * side);
+-    draw.stroke(&PaintShape::Path(vec![at(0.75, 0.2), at(0.45, 0.2), at(0.45, 0.8)]), StrokeWidth::Medium, ink);
+-    draw.stroke(&PaintShape::Path(vec![at(0.2, 0.55), at(0.45, 0.8), at(0.7, 0.55)]), StrokeWidth::Medium, ink);
++/// The clipping mark, a small arrow bent down toward the layer below that ends a few points before the thumbnail: a
++/// short bar on top, a stem down from its start and a filled head.
++pub(super) fn draw_clip_arrow(draw: &Draw<'_>, slot: Rect, rtl: bool, ink: StyleColor) {
 +    let mirror = if rtl { -1.0 } else { 1.0 };
 +    let stem = Pos2::new(if rtl { slot.left() + CLIP_STEM } else { slot.right() - CLIP_STEM }, slot.center().y.round() + 0.5);
 +    let at = |x: f32, y: f32| stem + Vec2::new(x * mirror, y);
@@ -5892,7 +5161,7 @@ index 440584024a..d14a68a517 100644
 +    }
  }
 diff --git a/crates/ui-widgets/src/list/row/placement.rs b/crates/ui-widgets/src/list/row/placement.rs
-index 16b1c57cc5..21e376c417 100644
+index 4b4fc11ba2..901474b0f3 100644
 --- a/crates/ui-widgets/src/list/row/placement.rs
 +++ b/crates/ui-widgets/src/list/row/placement.rs
 @@ -19,6 +19,8 @@ use egui::{CornerRadius, Pos2, Rect, Vec2};
@@ -5904,7 +5173,7 @@ index 16b1c57cc5..21e376c417 100644
  
  /// The sizes a row takes from its control size and the tokens.
  #[derive(Clone, Copy, Debug, PartialEq)]
-@@ -505,6 +507,7 @@ impl ListRow<'_> {
+@@ -586,6 +588,7 @@ impl ListRow<'_> {
          let width = |item: &TrailingItem| match item {
              TrailingItem::Text { text, strong, .. } => text_width(&trailing_run(text, *strong)),
              TrailingItem::Part { face: TrailingFace::Strong(text), .. } => text_width(&trailing_run(text, true)),
@@ -5912,9 +5181,9 @@ index 16b1c57cc5..21e376c417 100644
              TrailingItem::Icon { .. } | TrailingItem::Part { .. } => sizes.icon,
              TrailingItem::Hosted(hosted) => hosted.size.map_or(0.0, |size| size.ideal.x),
          };
-@@ -668,6 +671,18 @@ impl ListRow<'_> {
+@@ -766,6 +769,18 @@ impl ListRow<'_> {
          let sizes = if self.thumbnails_only {
-             bare = Sizes { pad: 0.0, min_label: 0.0, trailing_pad: 0.0, ..*sizes };
+             bare = Sizes { pad: self.target_room(sizes), min_label: 0.0, trailing_pad: 0.0, ..*sizes };
              &bare
 +        } else if self.layer {
 +            // The Layers panel's own columns: the chevron of the effects closes the row, every other mark stands before
@@ -5931,7 +5200,7 @@ index 16b1c57cc5..21e376c417 100644
          } else {
              sizes
          };
-@@ -688,7 +703,8 @@ impl ListRow<'_> {
+@@ -786,7 +801,8 @@ impl ListRow<'_> {
          let band = flow.span(lead, band_width);
          let inner = Flow::new(band, rtl);
          let leading = self.leading(sizes, widths);
@@ -5942,10 +5211,10 @@ index 16b1c57cc5..21e376c417 100644
          let marker = match () {
              _ if !self.clipped => 0.0,
 diff --git a/crates/ui-widgets/src/list/row/show.rs b/crates/ui-widgets/src/list/row/show.rs
-index 64fbb9f090..7afec1b138 100644
+index ffb93f002a..7f91d24ffb 100644
 --- a/crates/ui-widgets/src/list/row/show.rs
 +++ b/crates/ui-widgets/src/list/row/show.rs
-@@ -21,7 +21,9 @@ use crate::primitives::{DocRun, DocText, Draw, PaintShape, RectSide, RuleKind, S
+@@ -21,7 +21,9 @@ use crate::primitives::{DocRun, DocText, HAlign, PaintShape, RectSide, RuleKind,
  use crate::runtime::commands::FireSource;
  use crate::runtime::env::{Label, WordTemplate};
  use crate::style::{DataColor, Flags, IconLook, StyleColor, StyleCx, SurfaceLook, TextLook, UiTokens};
@@ -5956,7 +5225,7 @@ index 64fbb9f090..7afec1b138 100644
  use craft_keymap::Mods;
  use craft_theme::variant::{Emphasis, Tone};
  use craft_theme::{Rgba, Stateful, States, TypeRole, Variant, over};
-@@ -665,6 +667,10 @@ impl Component for ListRow<'_> {
+@@ -725,6 +727,10 @@ impl Component for ListRow<'_> {
                  }
              }
          }
@@ -5968,44 +5237,34 @@ index 64fbb9f090..7afec1b138 100644
          self.paint_toggles(ui, cx, &placed);
          let ink = cx.resolve(&style.text.color);
 diff --git a/crates/ui-widgets/src/menu/bar.rs b/crates/ui-widgets/src/menu/bar.rs
-index 54d2b18347..92e742f363 100644
+index 646306bff3..18a09f693c 100644
 --- a/crates/ui-widgets/src/menu/bar.rs
 +++ b/crates/ui-widgets/src/menu/bar.rs
-@@ -133,7 +133,7 @@ impl Component for TitleFace {
-         let control = cx.control();
-         let (surface, pad, height) = match (cx.env::<MenuTitleLook>(), cx.env::<MenuTitlePad>()) {
+@@ -178,7 +178,7 @@ impl Component for TitleFace {
+         let mode = (cx.env::<MenuTitleLook>(), cx.env::<MenuTitlePad>());
+         let (surface, pad, height) = match mode {
              (MenuTitleLook::Button, _) => (surface.radius(UiTokens::corner(tokens.shape.radius.button)), tokens.space.gap.tight, cx.button_height()),
 -            (MenuTitleLook::Row, MenuTitlePad::Regular) => (surface, tokens.space.pad.regular, control.height),
 +            (MenuTitleLook::Row, MenuTitlePad::Regular) => (surface, tokens.space.pad.regular * 0.75, control.height),
              (MenuTitleLook::Row, MenuTitlePad::Control) => (surface, tokens.space.pad.control, control.height),
-         };
-         TitleFaceStyle {
-@@ -147,7 +147,9 @@ impl Component for TitleFace {
+             (MenuTitleLook::Row, MenuTitlePad::Compact) => (surface, tokens.space.pad.control * 0.5, control.height),
+             (MenuTitleLook::Row, MenuTitlePad::Dense) => {
+@@ -198,7 +198,9 @@ impl Component for TitleFace {
      }
  
      fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
--        face::measure(
+-        face::measure(cx, &self.spec(cx.resolved.label, cx.style.text.role), cx.style.icon.side)
 +        // The underlined letter is a run of its own, so the title loses its kerning there: room for a title such as
 +        // "Type" to show whole while the letters are underlined.
-+        let size = face::measure(
-             cx,
-             &FaceSpec {
-                 arrangement: crate::buttons::Arrangement::Inline,
-@@ -162,7 +164,8 @@ impl Component for TitleFace {
-                 chord: None,
-                 detail: None,
-             },
--        )
-+        );
-+        size + Vec2::new(2.0, 0.0)
++        face::measure(cx, &self.spec(cx.resolved.label, cx.style.text.role), cx.style.icon.side) + Vec2::new(2.0, 0.0)
      }
  
      fn sense(&self) -> Sense {
 diff --git a/crates/ui-widgets/src/tabs/tab.rs b/crates/ui-widgets/src/tabs/tab.rs
-index 15da6f6798..8b175f9e49 100644
+index 03e2cbf3d3..f418fb9228 100644
 --- a/crates/ui-widgets/src/tabs/tab.rs
 +++ b/crates/ui-widgets/src/tabs/tab.rs
-@@ -784,6 +784,8 @@ impl Component for Tab<'_> {
+@@ -1019,6 +1019,8 @@ impl Component for Tab<'_> {
              if icon.color.is_none() {
                  icon.color = Some(cx.resolve(&style.icon.color));
              }
@@ -6013,4 +5272,4 @@ index 15da6f6798..8b175f9e49 100644
 +            let at = if self.kind == TabKind::Text { at.translate(Vec2::new(0.0, -2.0)) } else { at };
              ui.draw().icon(at, icon);
          }
-         if let (Some(at), Some((side, rest, hover))) = (placed.close, style.close_glyph) {
+         if let (Some(at), Some(CloseGlyph { side, rest, hover })) = (placed.close, style.close_glyph) {

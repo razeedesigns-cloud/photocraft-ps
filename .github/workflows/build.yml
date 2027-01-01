@@ -1,12 +1,14 @@
 name: PhotoCraft PS
+# La version final, con toda la optimizacion. Se pide a mano o con [final] en el mensaje.
 on:
   push:
-    paths-ignore: ['instalador/**', 'carga/**', '.github/workflows/instalador.yml', 'README.md']
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   windows:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[final]')
     runs-on: windows-latest
     timeout-minutes: 350
     env:
@@ -17,35 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { path: mod }
-      - name: Codigo de PhotoCraft 0.24.6
+      - name: Preparar
         shell: bash
-        run: |
-          git config --global core.longpaths true
-          git config --global core.autocrlf false
-          git clone --depth 1 --branch v0.24.6 https://github.com/storytold/photocraft src
-          cd src
-          test "$(git rev-parse HEAD)" = 3d66f4ef4448acd3ff969884df052d4b8cacf2f7
-          git apply --verbose ../mod/interfaz-ps.patch
-          cp ../mod/iconos/exe.ico assets/app-icon/photocraft.ico
-          cp ../mod/iconos/barra-256.png assets/app-icon/hicolor/256x256/apps/ai.storyteller.photocraft.png
-          cp ../mod/iconos/barra-128.png assets/app-icon/hicolor/128x128/apps/ai.storyteller.photocraft.png
-          cp ../mod/iconos/marca-barra.png ../mod/iconos/marca-72.png assets/app-icon/
-          test "$(git status --short assets | wc -l)" = 5
-          git clone https://github.com/storytold/craft-i18n ../i18n
-          git -C ../i18n checkout "$(cat craft-i18n.rev)"
-      - name: Verificar
-        shell: bash
-        working-directory: src
-        run: |
-          export CRAFT_I18N_DIR="$(cygpath -w "$PWD/../i18n")"
-          rustup target add x86_64-pc-windows-msvc
-          cargo fetch --locked --target x86_64-pc-windows-msvc
-          LIBS="$(ls -d "$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")"/git/checkouts/craft-libs-*/5645472*)"
-          test "$(echo "$LIBS" | wc -l)" = 1
-          PATCH="$PWD/../mod/interfaz-ps-libs.patch"
-          (cd "$LIBS" && git apply --verbose "$PATCH")
-          grep -q "let folder = info.kind == LayerKind::Group" "$LIBS/crates/layers/src/ui/panel/row.rs"
-          cargo check --release --locked -p photocraft --features heif --target x86_64-pc-windows-msvc
+        run: bash mod/preparar.sh
       - name: Compilar
         shell: bash
         working-directory: src

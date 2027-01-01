@@ -1,6 +1,6 @@
 # PhotoCraft con interfaz estilo Photoshop
 
-Modificación personal, no oficial, de PhotoCraft 0.24.6 (https://github.com/storytold/photocraft, licencia MIT o Apache-2.0).
+Modificación personal, no oficial, de PhotoCraft 0.25.0 (https://github.com/storytold/photocraft, licencia MIT o Apache-2.0).
 
 **[Ver las novedades de cada actualización](CHANGELOG.md)**
 
