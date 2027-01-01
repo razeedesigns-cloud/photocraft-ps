@@ -158,7 +158,7 @@ def probar_degradados(h, puerto):
             derecho(x, y); v, ok = esperar(f'panel {nombre} intento {vez + 1}', lambda v: len(v) >= len(quedan()), '95-panel-' + nombre, 20)
             if ok: return v
         return {}
-    def eliminar(v, cual, nombre, bajar=4):  # menu del degradado: la cuarta fila que se puede elegir es Delete
+    def eliminar(v, cual, nombre, bajar=5):  # menu del degradado: la quinta fila es Delete (Append, Import, Export, Rename, Delete)
         for vez in range(4):
             derecho(*v[cual]); time.sleep(2); mirar()[0].save(CAP / f'96-menu-{nombre}.png')
             for _ in range(bajar): d.tecla('ArrowDown')
@@ -180,13 +180,13 @@ def probar_degradados(h, puerto):
     if not res['menu otra vez']: d.cerrar(); return res
     responder('ui.dialog.confirm'); print('DEGRADADOS quedan', quedan(), flush=True); res['borra el elegido'] = quedan() == ['Verde', 'Celeste']
     res['desaparece de la lista'] = esperar('lista al dia', lambda v: 'Magenta' not in v, '99-tras-borrar', 30)[1]
-    # Cambiar el nombre (tercera fila), llevarlo a un grupo nuevo (la ultima) y borrar la carpeta entera (cuarta fila de la carpeta).
+    # Cambiar el nombre (cuarta fila), llevarlo a un grupo nuevo (la ultima) y borrar la carpeta entera (quinta fila de la carpeta).
     def poner(cual, bajar, nombre, foto):
         v = mirar()[1]; v = v if cual in v else abrir(foto, 800, 400)
         if cual not in v or not eliminar(v, cual, foto, bajar): return False
         i = d.pedir('ui.inspect')['result']['dialogs'][0]; r = d.pedir('ui.dialog.set', dialog=str(i.get('dialog') or i.get('id')), field='name', value=nombre); print('DEGRADADOS nombre', nombre, r.get('ok'), r.get('error'), flush=True); responder('ui.dialog.confirm'); return True
-    res['cambia el nombre'] = poner('Verde', 3, 'Verde nuevo', 'renombrar') and quedan() == ['Verde nuevo', 'Celeste']
-    res['grupo nuevo'] = poner('Celeste', 6, 'Aparte', 'grupo') and quedan() == ['Verde nuevo'] and any(x['name'] == 'Aparte' and [q['name'] for q in x['presets']] == ['Celeste'] for x in hacer('gradient.presets.list')['groups'])
+    res['cambia el nombre'] = poner('Verde', 4, 'Verde nuevo', 'renombrar') and quedan() == ['Verde nuevo', 'Celeste']
+    res['grupo nuevo'] = poner('Celeste', 7, 'Aparte', 'grupo') and quedan() == ['Verde nuevo'] and any(x['name'] == 'Aparte' and [q['name'] for q in x['presets']] == ['Celeste'] for x in hacer('gradient.presets.list')['groups'])
     v = mirar()[1]; v = v if 'Celeste' in v else abrir('carpeta', 800, 400)
     if 'Celeste' in v:  # la carpeta esta 30 puntos arriba de su primer degradado
         x, y = v['Celeste']

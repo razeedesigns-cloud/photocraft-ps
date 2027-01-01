@@ -184,7 +184,12 @@ def paso(que, hace, nombre, ventana_, color_):
     print('DEGRADADO', que, 'ventana', r[0], 'color', r[1], 'en', round(time.time() - t, 1), 's, intentos', veces, flush=True); assert r == (ventana_, color_), que
 # Por el canal del programa: con cuadros de mas de 0,8 s un clic del mouse no cuenta como clic.
 def tocar(x, y): u32.SetCursorPos(int(x), int(y)); time.sleep(1); d.pedir('ui.click', x=int(x) - OX, y=int(y) - OY); time.sleep(2)
-BARRA, OTRA = (1700, 692), (936 + 28 + 15 + 32 * 9, 575 + 32 * 3)
+def barra():  # la barra del Gradient Map en Propiedades: de negro a blanco, debajo de la rueda de color
+    im = ImageGrab.grab().convert('RGB')
+    for y in range(600, 980):
+        if max(im.getpixel((1545, y + 8))) < 30 and min(im.getpixel((1885, y + 8))) > 225 and 90 < im.getpixel((1716, y + 8))[0] < 165: return y + 12
+    return 692
+BARRA, OTRA = (1700, barra()), (936 + 28 + 15 + 32 * 9, 575 + 32 * 3)
 paso('antes', lambda: None, '71-antes', False, False)
 paso('abre', lambda: tocar(*BARRA), '71-editor', True, False)
 paso('miniatura', lambda: tocar(936 + 28 + 15 + 32 * 5, 575), '72-elegido', True, True)
@@ -200,7 +205,7 @@ paso('Cancel con clic lento', lambda: lento_en(1447, 554), '74-lento-tres', Fals
 paso('abre otra vez', lambda: tocar(*BARRA), '74-tercera', True, False)
 paso('elige', lambda: tocar(*OTRA), '74-elige', True, True)
 paso('OK lo deja', lambda: tocar(1447, 526), '74-ok', False, True)
-tocar(1900, 692); time.sleep(12); dentro('75-lista'); d.tecla('Escape')
+tocar(1900, BARRA[1]); time.sleep(12); dentro('75-lista'); d.tecla('Escape')
 d.pedir('ui.menu.invoke', id='window.panel.gradientEditor'); time.sleep(12); dentro('76-panel')
 d.cerrar()
 

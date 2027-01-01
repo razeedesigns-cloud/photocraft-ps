@@ -23,9 +23,42 @@ index 496386a897..73442ce166 100644
          *cell = Rect::from_x_y_ranges(x, cell.y_range());
          at += if rtl { -width } else { width };
 diff --git a/crates/color-ui/src/ui/wheel.rs b/crates/color-ui/src/ui/wheel.rs
-index 70c3358ae6..90f59dc575 100644
+index 70c3358ae6..176208d9fa 100644
 --- a/crates/color-ui/src/ui/wheel.rs
 +++ b/crates/color-ui/src/ui/wheel.rs
+@@ -186,9 +186,9 @@ impl WheelGeometry {
+     }
+ }
+ 
+-/// The angle of the triangle's pure-hue corner: the top.
+-const TOP: f32 = 90.0;
+-/// The corners' turns from the top, counter-clockwise: pure hue, white, black.
++/// The angle of the triangle's pure-hue corner: the right, as the reference application's 2023 wheel stands.
++const TOP: f32 = 0.0;
++/// The corners' turns from it, counter-clockwise: pure hue, white, black.
+ const CORNER_TURNS: [f32; 3] = [0.0, 120.0, 240.0];
+ 
+ /// How far from `center` along `dir` the ray leaves the triangle `corners`; `None` when it doesn't
+@@ -236,8 +236,8 @@ pub fn hue_at(center: Pos2, p: Pos2) -> Option<f32> {
+ }
+ 
+ /// The triangle's corners inside radius `r`: fixed whatever the hue, so the direction that adds
+-/// saturation or brightness never changes. The pure hue is the top corner, white 120 degrees on
+-/// (lower left) and black 240 degrees on (lower right).
++/// saturation or brightness never changes. The pure hue is the right corner, white 120 degrees on
++/// (upper left) and black 240 degrees on (lower left).
+ pub fn triangle_corners(center: Pos2, r: f32) -> [Pos2; 3] {
+     CORNER_TURNS.map(|turn| center + hue_direction(TOP + turn) * r)
+ }
+@@ -306,7 +306,7 @@ pub struct ColorWheelStyle {
+ /// - Keys on the focused ring: Left and Down lower the hue by 1 degree, Right and Up raise it, wrapping at 360;
+ ///   Shift steps ten; Page Up and Page Down 36 degrees; Home 0, End 359. On the triangle: Left and Right saturation,
+ ///   Up and Down brightness; Shift ten; Page keys a tenth of brightness; Home and End saturation 0 and 100.
+-/// - The triangle stays put while the hue turns: pure hue at the top, white lower left, black lower right. A press
++/// - The triangle stays put while the hue turns: pure hue at the right, white upper left, black lower left. A press
+ ///   inside it, or just past a corner where the corners reach into the ring's grab, sets saturation and brightness.
+ /// - Two Tab stops, the ring and then the triangle; then the markers, one roving stop, when there are any.
+ /// - [`WheelInner::Square`]: the largest square inside the ring is a `ColorArea` with its own stop, keys and node; a
 @@ -468,7 +468,7 @@ impl Component for ColorWheel<'_> {
          ColorWheelStyle {
              metrics: Metrics::new(),
@@ -4595,6 +4628,23 @@ index 9f8cbed92a..beb6c77909 100644
      /// Resolves the dialog's frame, body, footer and every layer opened from it through `scope`: a prompt in an app's
      /// brand accent.
      #[must_use]
+diff --git a/crates/ui-panels/src/docking/dock_column/sizing.rs b/crates/ui-panels/src/docking/dock_column/sizing.rs
+index 90bc4f8c16..51b08cb600 100644
+--- a/crates/ui-panels/src/docking/dock_column/sizing.rs
++++ b/crates/ui-panels/src/docking/dock_column/sizing.rs
+@@ -157,9 +157,10 @@ pub struct GroupSize {
+ }
+ 
+ impl GroupSize {
+-    /// The least height while scrolling, including a finite height assigned by the user.
++    /// The least height while scrolling. A height the user set gives way first, as in the reference application: the
++    /// groups of a shorter window shrink together, and the column scrolls only once their minimums no longer fit.
+     pub(super) fn floor(&self, strip: f32) -> f32 {
+-        if self.minimized { strip } else { self.saved.filter(|height| height.is_finite()).map_or(self.min, |height| height.max(self.min)) }
++        if self.minimized { strip } else { self.min }
+     }
+ 
+     /// An open group no shorter than `min` that was never resized and asks for no heights.
 diff --git a/crates/ui-panels/src/sections/footer.rs b/crates/ui-panels/src/sections/footer.rs
 index 5a228fb8ff..82bd9bb12d 100644
 --- a/crates/ui-panels/src/sections/footer.rs

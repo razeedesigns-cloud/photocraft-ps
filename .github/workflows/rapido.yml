@@ -44,40 +44,34 @@ jobs:
       - name: Preparar
         shell: bash
         run: bash mod/preparar.sh
-      # La biblioteca lleva nuestros cambios y Cargo no mira si esos archivos cambiaron: la clave los incluye.
+      # Cada vuelta guarda lo suyo y la siguiente parte de la ultima; huellas.py dice que se puede aprovechar.
       - uses: actions/cache/restore@v4
         id: guardado
         with:
           path: D:\t
-          key: rapido-v0.25.0-${{ hashFiles('mod/interfaz-ps-libs.patch', 'mod/preparar.sh') }}
+          key: rapido-v0.25.0-${{ github.run_id }}
           restore-keys: rapido-v0.25.0-
-      - name: Descartar la biblioteca vieja
-        if: steps.guardado.outputs.cache-hit != 'true' && steps.guardado.outputs.cache-matched-key != ''
+      - name: Aprovechar lo que no cambio
+        if: steps.guardado.outputs.cache-matched-key != ''
         shell: bash
-        working-directory: src
-        run: |
-          cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc > ../meta.json
-          python -c "import json; print('\n'.join(sorted({p['name'] for p in json.load(open('../meta.json', encoding='utf-8'))['packages'] if 'storytold/craft-libs' in (p['source'] or '')})))" | tr -d '\r' > ../craft.txt
-          wc -l ../craft.txt
-          cargo clean --release --target x86_64-pc-windows-msvc $(sed 's/^/-p /' ../craft.txt) || cargo clean
+        run: python mod/huellas.py preparar src "$(cygpath -w "$(ls -d ~/.cargo/git/checkouts/craft-libs-*/a7a019e*)")" i18n 'D:\t\huellas.json'
       - name: Compilar
         shell: bash
         working-directory: src
         run: |
           export CRAFT_I18N_DIR="$(cygpath -w "$PWD/../i18n")"
-          cargo build --release --locked -p photocraft --features heif --target x86_64-pc-windows-msvc
+          cargo build --release --locked -p photocraft --features heif --target x86_64-pc-windows-msvc --config 'profile.release.package.photocraft-ui-egui.opt-level=1'
+          cd ..; python mod/huellas.py guardar src "$(cygpath -w "$(ls -d ~/.cargo/git/checkouts/craft-libs-*/a7a019e*)")" i18n 'D:\t\huellas.json'
       - uses: actions/upload-artifact@v4
         with:
           name: photocraft-ps-rapido
           path: D:\t\x86_64-pc-windows-msvc\release\photocraft.exe
           if-no-files-found: error
       - name: Aligerar
-        if: steps.guardado.outputs.cache-hit != 'true'
         shell: bash
         run: |
           cd /d/t; du -sh .; rm -f x86_64-pc-windows-msvc/release/*.pdb x86_64-pc-windows-msvc/release/*.exe x86_64-pc-windows-msvc/release/deps/*.pdb x86_64-pc-windows-msvc/release/deps/*.exe; du -sh .
       - uses: actions/cache/save@v4
-        if: steps.guardado.outputs.cache-hit != 'true'
         with:
           path: D:\t
-          key: ${{ steps.guardado.outputs.cache-primary-key }}
+          key: rapido-v0.25.0-${{ github.run_id }}
