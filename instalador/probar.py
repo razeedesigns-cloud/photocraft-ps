@@ -150,7 +150,8 @@ def vistas():
     if hv: acomodar(hv)
     for menu in ('image.adjustments.levels', 'image.adjustments.curves', 'image.adjustments.hueSaturation', 'edit.preferences.general', 'image.imageSize', 'file.saveAs'):
         r = d.pedir('ui.menu.invoke', id=menu); time.sleep(7); d.foto('22-' + menu.split('.')[-1]); d.tecla('Escape'); time.sleep(2)
-        if d.dialogos(): d.tecla('Escape')
+        for _ in range(3):
+            if d.dialogos(): d.tecla('Escape')
     for n, x in enumerate((97, 134, 176, 295, 333, 376, 426)): d.clic(x, 14); time.sleep(2); d.foto(f'23-menu-{n}'); d.tecla('Escape')
     d.cerrar()
 if os.environ.get('VISTAS') != 'no':

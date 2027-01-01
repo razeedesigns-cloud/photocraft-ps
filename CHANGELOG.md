@@ -8,8 +8,22 @@ Qué cambió en cada actualización, de la más nueva a la más vieja. Los horar
 
 Todavía no está en el instalador.
 
+RZ Studio pasa a PhotoCraft 0.25.0 con todo lo que ya tenía: la interfaz, Camera Raw, Warp Text, los degradados, el panel de capas y la ventana de carga.
+
+### Agregado
+- Capas de ajuste nuevas: Light, Clarity and dehaze, Grain y RAW Develop.
+- Convert to Mockup: pone un diseño sobre una foto siguiendo los pliegues y la forma de la superficie.
+- Match Font: busca la tipografía parecida a la de una imagen.
+- Exportar los degradados elegidos a un archivo .GRD, desde el clic derecho.
+- Show Before en Camera Raw, con la tecla `\`.
+- El menú Plugins.
+
 ### Cambiado
-- RZ Studio pasa a PhotoCraft 0.25.0, con todo lo que ya tenía.
+- El triángulo de la rueda de color queda quieto al cambiar el tono, como en Photoshop 2023.
+- El programa ya no ofrece la actualización oficial de PhotoCraft, que borraría los cambios de RZ Studio. Help › Check for Updates abre la página de descarga de RZ Studio.
+
+### Corregido
+- Las correcciones propias de PhotoCraft 0.25.0 en filtros, texto, máscaras, selecciones y archivos PSD.
 
 ## 30 de diciembre de 2026, 23:28
 
