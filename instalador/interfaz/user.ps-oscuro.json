@@ -57,9 +57,9 @@
     "overlay.guide": "#4affff",
     "caption.close_hover": "#c42b1c",
     "caption.close_text": "#ffffff",
-    "accent.solid": "#c1c1c1",
-    "text.on_accent": "#070707",
-    "accent.strong": "#1473e6",
-    "text.on_strong": "#ffffff"
+    "accent.indicator": "#c1c1c1",
+    "text.on_accent_indicator": "#070707",
+    "accent.fill": "#1473e6",
+    "text.on_accent_fill": "#ffffff"
   }
 }

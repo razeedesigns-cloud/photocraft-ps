@@ -1004,7 +1004,7 @@ index 79875da051..6364c68b0c 100644
  pub use tile::{FocusOutline, GradientTile};
 diff --git a/crates/draw/src/ui/gradient/preset_grid.rs b/crates/draw/src/ui/gradient/preset_grid.rs
 new file mode 100644
-index 0000000000..dc94331096
+index 0000000000..96f7472e12
 --- /dev/null
 +++ b/crates/draw/src/ui/gradient/preset_grid.rs
 @@ -0,0 +1,301 @@
@@ -1129,7 +1129,7 @@ index 0000000000..dc94331096
 +    let env = Env::of(ui);
 +    let colors = &env.tokens.tokens().color;
 +    let (text, muted, hover) = (solid(colors.text.normal), solid(colors.text.muted), solid(colors.state.hover));
-+    let (well, edge, ring) = (solid(colors.surface.sunken), solid(colors.line.control_edge), solid(colors.accent.solid));
++    let (well, edge, ring) = (solid(colors.surface.sunken), solid(colors.line.control_edge), solid(colors.accent.indicator));
 +    let (room, whole) = ui.allocate_exact_size(size, Sense::hover());
 +    ui.painter().rect_filled(room, 0.0, well);
 +    ui.painter().rect_stroke(room, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
@@ -3742,7 +3742,7 @@ index 616e26f393..fcd5e2318f 100644
  pub(super) fn strip_rows(ui: &mut Ui) {
 diff --git a/crates/imaging/src/ui/raw_develop/theme.json b/crates/imaging/src/ui/raw_develop/theme.json
 new file mode 100644
-index 0000000000..7214dc51bf
+index 0000000000..0971413cf5
 --- /dev/null
 +++ b/crates/imaging/src/ui/raw_develop/theme.json
 @@ -0,0 +1,65 @@
@@ -3805,10 +3805,10 @@ index 0000000000..7214dc51bf
 +    "overlay.guide": "#4affff",
 +    "caption.close_hover": "#c42b1c",
 +    "caption.close_text": "#ffffff",
-+    "accent.solid": "#1473e6",
-+    "text.on_accent": "#ffffff",
-+    "accent.strong": "#1473e6",
-+    "text.on_strong": "#ffffff"
++    "accent.indicator": "#1473e6",
++    "text.on_accent_indicator": "#ffffff",
++    "accent.fill": "#1473e6",
++    "text.on_accent_fill": "#ffffff"
 +  }
 +}
 diff --git a/crates/layers/src/ui/filter/kind_button.rs b/crates/layers/src/ui/filter/kind_button.rs
@@ -4873,7 +4873,7 @@ index e0e700d719..39ae9fa0b5 100644
      let clip = Rect::from_center_size(pos2(board.center().x, board.top()), vec2(side * 0.36, side * 0.14));
 diff --git a/crates/ui-patterns/src/patterns/form_dialogs/new_document/theme.json b/crates/ui-patterns/src/patterns/form_dialogs/new_document/theme.json
 new file mode 100644
-index 0000000000..7728993a5d
+index 0000000000..762c78bebd
 --- /dev/null
 +++ b/crates/ui-patterns/src/patterns/form_dialogs/new_document/theme.json
 @@ -0,0 +1,65 @@
@@ -4936,10 +4936,10 @@ index 0000000000..7728993a5d
 +    "overlay.guide": "#4affff",
 +    "caption.close_hover": "#c42b1c",
 +    "caption.close_text": "#ffffff",
-+    "accent.solid": "#1473e6",
-+    "text.on_accent": "#ffffff",
-+    "accent.strong": "#1473e6",
-+    "text.on_strong": "#ffffff"
++    "accent.indicator": "#1473e6",
++    "text.on_accent_indicator": "#ffffff",
++    "accent.fill": "#1473e6",
++    "text.on_accent_fill": "#ffffff"
 +  }
 +}
 diff --git a/crates/ui-shell/src/shell/start.rs b/crates/ui-shell/src/shell/start.rs
