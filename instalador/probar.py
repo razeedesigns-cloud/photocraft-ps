@@ -141,6 +141,21 @@ def velocidad():
     time.sleep(6); a = d.pedir('ui.inspect')['result']['frame']; t = time.time()
     while time.time() - t < 10: u32.mouse_event(1, 1, 0, 0, 0); time.sleep(.03); u32.mouse_event(1, -1, 0, 0, 0); time.sleep(.03)
     v = (d.pedir('ui.inspect')['result']['frame'] - a) / (time.time() - t); d.cerrar(); return v
+def vistas():
+    # Las ventanas que no toca ninguna otra prueba: Inicio, documento nuevo, menus y dialogos de ajustes.
+    d = App(7915); hv = ventana('RZ Studio')[0]
+    if hv: acomodar(hv)
+    time.sleep(5); d.foto('20-inicio'); d.pedir('ui.menu.invoke', id='file.new'); time.sleep(8); d.foto('21-nuevo'); d.tecla('Escape'); d.cerrar()
+    d = App(7916, retrato()); hv = ventana('RZ Studio')[0]
+    if hv: acomodar(hv)
+    for menu in ('image.adjustments.levels', 'image.adjustments.curves', 'image.adjustments.hueSaturation', 'edit.preferences.general', 'image.imageSize', 'file.saveAs'):
+        r = d.pedir('ui.menu.invoke', id=menu); time.sleep(7); d.foto('22-' + menu.split('.')[-1]); d.tecla('Escape'); time.sleep(2)
+        if d.dialogos(): d.tecla('Escape')
+    for n, x in enumerate((97, 134, 176, 295, 333, 376, 426)): d.clic(x, 14); time.sleep(2); d.foto(f'23-menu-{n}'); d.tecla('Escape')
+    d.cerrar()
+if os.environ.get('VISTAS') != 'no':
+    try: vistas()
+    except Exception as e: print('VISTAS', repr(e), flush=True)
 v = velocidad(); print('CAPAS RESULTADO cuadros por segundo', round(v, 2), flush=True)
 if v < float(os.environ.get('CUADROS_MINIMOS', 3)): raise AssertionError('sin captura: maquina demasiado lenta para medir clics')
 fallas = []
