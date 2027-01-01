@@ -138,6 +138,7 @@ def velocidad():
     # egui descarta un clic que dura mas de 0,8 s: con menos de unos cuadros por segundo no se puede medir nada con clics.
     d = App(7919, retrato()); hv = ventana('RZ Studio')[0]
     if hv: acomodar(hv)
+    u32.SetCursorPos(980, 500)  # sobre la imagen: en otro lado, mover el mouse no pide cuadros nuevos
     time.sleep(6); a = d.pedir('ui.inspect')['result']['frame']; t = time.time()
     while time.time() - t < 10: u32.mouse_event(1, 1, 0, 0, 0); time.sleep(.03); u32.mouse_event(1, -1, 0, 0, 0); time.sleep(.03)
     v = (d.pedir('ui.inspect')['result']['frame'] - a) / (time.time() - t); d.cerrar(); return v
@@ -148,10 +149,13 @@ def vistas():
     time.sleep(5); d.foto('20-inicio'); d.pedir('ui.menu.invoke', id='file.new'); time.sleep(8); d.foto('21-nuevo'); d.tecla('Escape'); d.cerrar()
     d = App(7916, retrato()); hv = ventana('RZ Studio')[0]
     if hv: acomodar(hv)
-    for menu in ('image.adjustments.levels', 'image.adjustments.curves', 'image.adjustments.hueSaturation', 'edit.preferences.general', 'image.imageSize', 'file.saveAs'):
+    for menu in ('image.adjustments.levels', 'image.adjustments.curves', 'image.adjustments.hueSaturation', 'edit.preferences.general', 'image.imageSize'):
         r = d.pedir('ui.menu.invoke', id=menu); time.sleep(7); d.foto('22-' + menu.split('.')[-1]); d.tecla('Escape'); time.sleep(2)
         for _ in range(3):
-            if d.dialogos(): d.tecla('Escape')
+            if d.dialogos(): tecla_so(0x1B); time.sleep(2); print('VISTAS Escape del teclado cierra', menu, not d.dialogos(), flush=True)
+        for _ in range(3):
+            q = d.dialogos()
+            if q: d.pedir('ui.dialog.cancel', dialog=str(q[0].get('dialog') or q[0].get('id'))); time.sleep(2)
     # El panel Adjustments entero, con Color minimizado, y las ventanas nuevas de la 0.25.
     u32.SetCursorPos(1552, 99); time.sleep(1); d.pedir('ui.click', x=1552, y=99, count=2); time.sleep(4); d.foto('24-adjustments')
     for c in ('light', 'clarityDehaze', 'grain'): d.pedir('engine.execute', command='layer.newAdjustmentLayer.' + c, params={}); time.sleep(4); d.foto('25-' + c)
