@@ -152,6 +152,10 @@ def vistas():
         r = d.pedir('ui.menu.invoke', id=menu); time.sleep(7); d.foto('22-' + menu.split('.')[-1]); d.tecla('Escape'); time.sleep(2)
         for _ in range(3):
             if d.dialogos(): d.tecla('Escape')
+    # El panel Adjustments entero, con Color minimizado, y las ventanas nuevas de la 0.25.
+    u32.SetCursorPos(1552, 99); time.sleep(1); d.pedir('ui.click', x=1552, y=99, count=2); time.sleep(4); d.foto('24-adjustments')
+    for c in ('light', 'clarityDehaze', 'grain'): d.pedir('engine.execute', command='layer.newAdjustmentLayer.' + c, params={}); time.sleep(4); d.foto('25-' + c)
+    d.pedir('ui.menu.invoke', id='type.matchFont'); time.sleep(6); d.foto('26-match-font'); d.tecla('Escape')
     for n, x in enumerate((97, 134, 176, 295, 333, 376, 426)): d.clic(x, 14); time.sleep(2); d.foto(f'23-menu-{n}'); d.tecla('Escape')
     d.cerrar()
 if os.environ.get('VISTAS') != 'no':
