@@ -86,9 +86,14 @@ def probar_estilo(h, puerto):
     from PIL import ImageGrab
     cerca = lambda p, q: all(abs(m - n) < 9 for m, n in zip(p, q))
     def buscar(ancho):
-        # La barra con los cuatro colores del degradado: 131 puntos en el Layer Style, 416 en el Gradient Editor.
+        # La muestra con los cuatro colores del degradado: unos 29 puntos en el Layer Style, 416 en el Gradient Editor.
         for n in range(4): u32.mouse_event(1, 1 if n % 2 else -1, 0, 0, 0); time.sleep(.2)
         im = ImageGrab.grab().convert('RGB').crop((OX, OY, OX + 1900, OY + 1000)); px = im.load()
+        if ancho < 100:  # la muestra chica: del dorado al celeste en pocos puntos
+            for y in range(80, 920, 4):
+                for x in range(640, 1300):
+                    if all(abs(m - n) < 34 for m, n in zip(px[x, y], (190, 150, 56))) and px[x, y][0] > px[x, y][2] + 80 and any(cerca(px[x + k, y], (73, 197, 203)) or cerca(px[x + k, y], (48, 192, 208)) for k in range(20, 40)): return im, (x, y)
+            return im, None
         for y in range(80, 920, 4):
             for x in range(440, 1300):
                 if cerca(px[x, y], (200, 160, 60)) and not cerca(px[x - 2, y], (200, 160, 60)):
@@ -102,11 +107,11 @@ def probar_estilo(h, puerto):
             d.pedir('ui.inspect'); time.sleep(1)
     # Por el canal del programa: con cuadros de mas de 0,8 s un clic del mouse no cuenta como clic.
     def tocar(x, y): u32.SetCursorPos(OX + int(x), OY + int(y)); time.sleep(1); d.pedir('ui.click', x=int(x), y=int(y)); time.sleep(3)
-    d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); barra = esperar(131, '90-estilo'); res = {'barra': bool(barra)}
+    d.pedir('ui.dialog.open', kind='layerStyle', effect='gradientOverlay'); barra = esperar(29, '90-estilo'); res = {'barra': bool(barra)}
     if not barra: d.cerrar(); return res
     # Si aca un cuadro tarda mas de 0,8 s, egui no toma el clic: se repite, como lo haria una persona.
     for vez in range(5):
-        tocar(barra[0] + 60, barra[1] + 6); editor = esperar(416, '91-editor', 20)
+        tocar(barra[0] + 14, barra[1] + 4); editor = esperar(416, '91-editor', 20)
         if editor: print('ESTILO abre al intento', vez + 1, flush=True); break
     res['editor'] = bool(editor)
     if not editor: d.cerrar(); return res

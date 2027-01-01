@@ -50,6 +50,16 @@ jobs:
         with:
           path: D:\t
           key: rapido-v0.25.0-${{ hashFiles('mod/interfaz-ps-libs.patch', 'mod/preparar.sh') }}
+          restore-keys: rapido-v0.25.0-
+      - name: Descartar la biblioteca vieja
+        if: steps.guardado.outputs.cache-hit != 'true' && steps.guardado.outputs.cache-matched-key != ''
+        shell: bash
+        working-directory: src
+        run: |
+          cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc > ../meta.json
+          python -c "import json; print('\n'.join(sorted({p['name'] for p in json.load(open('../meta.json', encoding='utf-8'))['packages'] if 'storytold/craft-libs' in (p['source'] or '')})))" | tr -d '\r' > ../craft.txt
+          wc -l ../craft.txt
+          cargo clean --release --target x86_64-pc-windows-msvc $(sed 's/^/-p /' ../craft.txt) || cargo clean
       - name: Compilar
         shell: bash
         working-directory: src

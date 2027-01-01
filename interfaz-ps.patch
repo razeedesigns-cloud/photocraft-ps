@@ -1657,15 +1657,14 @@ index 08a9981..567ab6c 100644
          ctx.options_mut(|o| o.input_options.max_click_duration = want);
      }
 diff --git a/crates/ui-egui/src/panels/brand.rs b/crates/ui-egui/src/panels/brand.rs
-index 9a9b5c0..3524f9e 100644
+index 9a9b5c0..2f587a7 100644
 --- a/crates/ui-egui/src/panels/brand.rs
 +++ b/crates/ui-egui/src/panels/brand.rs
-@@ -3,19 +3,31 @@
+@@ -3,19 +3,30 @@
  //! icon's rounded corners; the framework `Picture` stores the decoded image once and draws it at the
  //! title bar's icon size.
  
 -use craft::ui::display::Picture;
-+use craft::ui::contract::Props as _;
 +use craft::ui::display::{Picture, PictureSize};
  use egui::Color32;
  use photocraft_codecs::{ChannelLayout, SampleType};
@@ -1696,7 +1695,7 @@ index 9a9b5c0..3524f9e 100644
      match rgba {
          Some(img) if img.data().len() == img.width() as usize * img.height() as usize * 4 => {
              egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.data())
-@@ -26,7 +38,12 @@ fn decode() -> egui::ColorImage {
+@@ -26,7 +37,12 @@ fn decode() -> egui::ColorImage {
  
  /// The brand mark as a decorative picture: the empty label keeps a screen reader from announcing it.
  pub(crate) fn mark() -> Picture<'static> {
@@ -1710,7 +1709,7 @@ index 9a9b5c0..3524f9e 100644
  }
  
  #[cfg(test)]
-@@ -34,11 +51,11 @@ mod tests {
+@@ -34,11 +50,11 @@ mod tests {
      use super::*;
  
      #[test]
@@ -1725,6 +1724,61 @@ index 9a9b5c0..3524f9e 100644
 +        assert_eq!(img.pixels[16 * 32 + 16].a(), 255);
      }
  }
+diff --git a/crates/ui-egui/src/panels/layers.rs b/crates/ui-egui/src/panels/layers.rs
+index a7e6805..88b59f5 100644
+--- a/crates/ui-egui/src/panels/layers.rs
++++ b/crates/ui-egui/src/panels/layers.rs
+@@ -96,7 +96,10 @@ fn layers_body(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+     let source = PhotoThumbs::new(app, &st.doc);
+     let hold = transform_hold(app);
+     // Hover layer bounds › Panel Color tints the hovered row, from the row and from the canvas rollover (#18994).
+-    let tint = craft::ui::style::DataColor::new(crate::move_hover::hover_panel_tint(app));
++    // At its default colour the row keeps the theme's hover grey, as the reference application's 2023 panel shows it; a
++    // colour chosen in Preferences still tints.
++    let chosen = app.session.prefs().guides_grid_and_slices.hover_panel_color != photocraft_engine::prefs::HOVER_LINE_DEFAULT;
++    let tint = chosen.then(|| craft::ui::style::DataColor::new(crate::move_hover::hover_panel_tint(app)));
+     let mut panel = LayersPanel::new(tree)
+         .settings(settings)
+         .thumbnails(&thumbs, &source)
+@@ -105,7 +108,6 @@ fn layers_body(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+         // An on filter that lists no row says so, as Selected with nothing selected does (#10882).
+         .no_matches_message(tl!("No layers match the filter."))
+         .document(st.doc.id)
+-        .hover_tint(tint)
+         // Tab in the name field selects the layer it moves to and passes hidden ones (#28444).
+         .rename_tab_selects(true)
+         // Shift+Enter and Ctrl+Enter do nothing in the name field, as in the reference application (#28443).
+@@ -116,6 +118,9 @@ fn layers_body(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+         .fill_enabled(!hold.fill)
+         .filter_controls_enabled(!hold.filter)
+         .lock_buttons_enabled(!hold.locks);
++    if let Some(tint) = tint {
++        panel = panel.hover_tint(tint);
++    }
+     if let Some(tint) = quick_mask_row_tint(st) {
+         panel = panel.selected_tint(tint);
+     }
+diff --git a/crates/ui-egui/src/panels/options_bar.rs b/crates/ui-egui/src/panels/options_bar.rs
+index 307076d..147315b 100644
+--- a/crates/ui-egui/src/panels/options_bar.rs
++++ b/crates/ui-egui/src/panels/options_bar.rs
+@@ -135,11 +135,14 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+     let searching = app.ui.palette.open;
+     let workspaces = crate::workspace_ui::switcher_entries(&app.workspaces.set);
+     let mut ends = Vec::new();
+-    let grip = grip_enabled(app);
++    let (grip, floating) = (grip_enabled(app), app.workspaces.options_place.floating);
+     // The grip at the bar's left end, before Home: a drag on it floats the bar, moves a floating bar, and docks it in
+     // the band under the menu bar.
+     let mut bar = Bar::new(tl!("Options").to_owned(), BarKind::Options).leading(move |ui, _| {
+-        BarGrip::new().enabled(grip).show(ui);
++        // Docked, the bar shows no grip, as the reference application's; a floating bar keeps the one that moves it.
++        if floating {
++            BarGrip::new().enabled(grip).show(ui);
++        }
+     });
+     if let Some(ending) = &ending {
+         bar = bar.commit_cancel(ending.commit.clone(), ending.cancel.clone());
 diff --git a/crates/ui-egui/src/panels/panel_docking.rs b/crates/ui-egui/src/panels/panel_docking.rs
 index f049690..b633741 100644
 --- a/crates/ui-egui/src/panels/panel_docking.rs
@@ -2358,3 +2412,49 @@ index 0000000..260e5b0
 +        None => {}
 +    }
 +}
+diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
+index d73d0f1..5b944ce 100644
+--- a/crates/ui-egui/src/updates_ui.rs
++++ b/crates/ui-egui/src/updates_ui.rs
+@@ -22,7 +22,7 @@ impl Runtime {
+     pub(crate) fn available(&self) -> bool {
+         #[cfg(not(target_arch = "wasm32"))]
+         {
+-            self.updater.is_some()
++            OWN_INSTALLER || self.updater.is_some()
+         }
+         #[cfg(target_arch = "wasm32")]
+         {
+@@ -31,9 +31,18 @@ impl Runtime {
+     }
+ }
+ 
++/// Whether this build comes with its own installer, so the official updater stays off.
++#[cfg(not(target_arch = "wasm32"))]
++const OWN_INSTALLER: bool = true;
++
++/// Where that installer and the list of what changed are.
++#[cfg(not(target_arch = "wasm32"))]
++const OWN_RELEASES: &str = "https://github.com/razeedesigns-cloud/photocraft-ps/releases/latest";
++
+ #[cfg(not(target_arch = "wasm32"))]
+ fn stable_updater<T>(identity: Option<crate::os_window::LaunchIdentity>, make: impl FnOnce() -> T) -> Option<T> {
+-    identity.is_some_and(crate::os_window::stable_services_for).then(make)
++    // RZ Studio has an installer of its own: the official release would put the plain program in its place.
++    (!OWN_INSTALLER && identity.is_some_and(crate::os_window::stable_services_for)).then(make)
+ }
+ 
+ impl Default for Runtime {
+@@ -53,7 +62,11 @@ impl Default for Runtime {
+ 
+ /// Help ▸ Check for Updates: starts a check whose outcome the result window shows.
+ #[cfg(not(target_arch = "wasm32"))]
+-pub(crate) fn check(app: &mut PhotocraftApp, _ctx: &egui::Context, _params: Value) -> Result<Value, String> {
++pub(crate) fn check(app: &mut PhotocraftApp, ctx: &egui::Context, _params: Value) -> Result<Value, String> {
++    if OWN_INSTALLER {
++        let _ = crate::links::open(app, ctx, OWN_RELEASES);
++        return status(app, &Value::Null);
++    }
+     let updater = app.updates_rt.updater.as_mut().ok_or_else(|| {
+         if crate::os_window::stable_services_allowed() { "Update checks are not available here" } else { "Nightly updates are managed by ArtCraft Launcher" }
+     })?;

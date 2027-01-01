@@ -4611,6 +4611,23 @@ index 5a228fb8ff..82bd9bb12d 100644
                              DialogRole::Accept if footer_look != DialogFooterLook::Start || button.accented => Variant::PRIMARY,
                              DialogRole::Destructive => Variant::DANGER,
                              // Production shows Cancel and Don't Save as plain text beside the accented answer.
+diff --git a/crates/ui-patterns/src/patterns/blend_keys.rs b/crates/ui-patterns/src/patterns/blend_keys.rs
+index 3ed2590f31..19f0c849a6 100644
+--- a/crates/ui-patterns/src/patterns/blend_keys.rs
++++ b/crates/ui-patterns/src/patterns/blend_keys.rs
+@@ -154,10 +154,8 @@ pub fn blend_entries<K: Clone>(modes: &[BlendKeyEntry<K>], label: impl Fn(&Blend
+             entries.push(Entry::separator());
+         }
+         let entry = Entry::new(mode.key.clone(), label(mode));
+-        entries.push(match &mode.icon {
+-            Some(icon) => entry.icon(icon.clone()),
+-            None => entry,
+-        });
++        // The names alone, as the reference application's 2023 menus list the modes: the icons stay out.
++        entries.push(entry);
+     }
+     entries
+ }
 diff --git a/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs b/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs
 index 571a4b7d10..3e1d1ff0a5 100644
 --- a/crates/ui-patterns/src/patterns/form_dialogs/dialog.rs
