@@ -4,9 +4,7 @@ Qué cambió en cada actualización, de la más nueva a la más vieja. Los horar
 
 **Descargar la última versión:** [Instalador-PhotoCraft-PS.exe](https://github.com/razeedesigns-cloud/photocraft-ps/releases/latest/download/Instalador-PhotoCraft-PS.exe)
 
-## En preparación
-
-Todavía no está en el instalador.
+## 1 de enero de 2027, 21:08
 
 RZ Studio pasa a PhotoCraft 0.25.0 con todo lo que ya tenía: la interfaz, Camera Raw, Warp Text, los degradados, el panel de capas y la ventana de carga.
 
